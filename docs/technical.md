@@ -18,11 +18,11 @@
 | Tags and station names | every 2 seconds |
 | Numbers | every 3 seconds |
 
-With no browser open only the changed chunks are asked for. After reading a chunk the map waits at least twice as long as the read took, so the game keeps most of its time.
+The first time, the map reads everything discovered, whether or not anybody has the page open. That took about a minute for 2,500 chunks on an empty server, and is slower while people play so the game stays smooth. It is remembered in `cache/`, so later starts show everything at once. With no browser open only changed chunks are asked for.
 
 ## Zoom
 
-Close in, every building is its own sprite. Further out, areas of 16 × 16 chunks are drawn once with the same sprites and then shown as one picture. Opening the page starts this for everything discovered on the planet, nearest to the screen first, and the pictures stay loaded. A planet of about 3,000 chunks takes around 10 seconds; map colours show until an area is ready. Sprite sheets load at half size and switch to full size only when you are very close.
+Close in, every building is its own sprite. Further out, areas of 16 × 16 chunks are drawn once with the same sprites and then shown as one picture. Opening the page starts this for everything discovered on the planet, nearest to the screen first, and all of it stays loaded at every zoom. Phones are the exception: they keep the pictures but let go of far away details, or the browser would run out of memory. A planet of about 3,000 chunks takes around 10 seconds; map colours show until an area is ready. Sprite sheets load at half size and switch to full size only when you are very close.
 
 ## Settings
 

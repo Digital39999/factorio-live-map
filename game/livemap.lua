@@ -255,6 +255,15 @@ function M.add_commands()
     end
     reply(out)
   end)
+  -- several chunks in one go; the first line says how many people are playing, so the map knows how gentle to be
+  command("lm_many", function(q)
+    local out = {tostring(#game.connected_players)}
+    for i, x, y in q:gmatch("(%d+) (-?%d+) (-?%d+)") do
+      local sf = game.surfaces[tonumber(i)]
+      out[#out + 1] = sf and helpers.table_to_json(chunk(sf, tonumber(x), tonumber(y))) or ""
+    end
+    rcon.print(table.concat(out, "\n"))
+  end)
   command("lm_dirty", function()
     local out = {}
     for k in pairs(store().dirty) do out[#out + 1] = k end

@@ -1,5 +1,5 @@
 """Live map server: asks Factorio what changed over RCON and pushes it to browsers.  Run: python server/app.py"""
-import asyncio, gzip, io, json, os, sqlite3, sys, time
+import asyncio, heapq, gzip, io, json, os, sqlite3, sys, time
 import numpy as np
 import psutil
 from aiohttp import web, WSMsgType
@@ -143,25 +143,31 @@ class World:
                 except asyncio.CancelledError: raise
                 except Exception: pass
             await asyncio.sleep(max(.35, took * 5))
-    def next_chunk(s):
+    def next_chunks(s, n):
         def score(k):
             near = min((abs(k[1] - c['x']) + abs(k[2] - c['y']) for c in s.clients.values() if c['s'] == k[0]), default=9999)
-            return (s.todo[k] if near > 40 else 0, near)
-        return min(s.todo, key=score)
+            return (s.todo[k] and k in s.chunks, near)      # just changed or never read before a re-check, then nearest first
+        return heapq.nsmallest(n, s.todo, key=score)
     async def crawl(s):
+        """Reads everything discovered, whether or not anybody looks. A chunk costs the game about 5 ms."""
+        playing = 1
         while True:
             if not s.todo: s.wake.clear(); await s.wake.wait()
-            k = s.next_chunk(); calm = 2 if s.todo.pop(k) == 0 or any(c['s'] == k[0] and abs(c['x'] - k[1]) < 20 and abs(c['y'] - k[2]) < 20 for c in s.clients.values()) else 6
+            ks = s.next_chunks(2 if playing else 8); new = any(k not in s.chunks or s.todo[k] == 0 for k in ks)
+            for k in ks: s.todo.pop(k)
             try:
-                t = time.time(); raw = await s.rcon.call('lm_chunk %d %d %d' % k); took = time.time() - t
-                if raw.startswith('{"error"'): continue
-                gz = gzip.compress(raw.encode(), 5, mtime=0)
-                if k not in s.chunks or s.chunks[k][0] != gz:
-                    s.digest(k, gz); s.db.execute('insert or replace into c values(?,?)', (':'.join(map(str, (s.seed, *k))), gz)); s.db.commit()
-                    await s.send({'type': 'chunk', 'c': [k[1], k[2], s.chunks[k][3]]}, k[0])
-                await asyncio.sleep(max(.03, took * calm))      # leaves the game most of its time
+                head, *raws = (await s.rcon.call('lm_many ' + ';'.join('%d %d %d' % k for k in ks))).split('\n'); playing = int(head)
+                for k, raw in zip(ks, raws):
+                    if not raw or raw.startswith('{"error"'): continue
+                    gz = gzip.compress(raw.encode(), 5, mtime=0)
+                    if k not in s.chunks or s.chunks[k][0] != gz:
+                        s.digest(k, gz); s.db.execute('insert or replace into c values(?,?)', (':'.join(map(str, (s.seed, *k))), gz))
+                        await s.send({'type': 'chunk', 'c': [k[1], k[2], s.chunks[k][3]]}, k[0])
+                s.db.commit(); await asyncio.sleep((.05 if new else .25) if playing else .005)      # leaves the game most of its time
             except asyncio.CancelledError: raise
-            except Exception: s.todo[k] = 1; await asyncio.sleep(2)
+            except Exception:
+                for k in ks: s.todo.setdefault(k, 1)
+                await asyncio.sleep(2)
 
 W = web.AppKey('w', World)
 async def ws(rq):

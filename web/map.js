@@ -127,6 +127,9 @@ const put = (l, p, x, y, a = 1, c = [1, 1, 1]) => l.add(x + p[5], y + p[6], p[7]
 // ---- chunks ----
 let surf = 1, index = new Map(), chunks = new Map(), regions = new Map(), loading = 0
 const K = (x, y) => x + ',' + y
+// Rule: everything discovered on the open planet is loaded and stays loaded, whatever the zoom.
+// Only small touch screens let go of far away parts, their browsers would crash otherwise.
+const KEEP = matchMedia('(pointer: coarse) and (max-width: 900px)').matches ? 900 : 20000
 let deadline = 0    // unpacking stops here in each frame, so loading never makes the page stutter
 function unpack(c, d, rev) {
   const g = new Array(1024); let i = 0
@@ -177,6 +180,7 @@ function ground(c) {
   c.ground ??= mesh(); upload(c.ground, l, gl.STATIC_DRAW)
 }
 function things(c) {
+  c.old = c.tint = false; if (!c.d) return
   const ls = {}, on = k => ls[k] ??= new List(64), ox = c.cx * 32, oy = c.cy * 32; c.belts = []
   const es = (Array.isArray(c.d.e) ? c.d.e : []).map(e => ({n: c.d.n[e[0]], x: e[1], y: e[2], d: e[3], v: e[4], g: e[5], p: e[6]})).sort((a, b) => a.y - b.y || a.x - b.x)
   for (const e of es) {
@@ -193,6 +197,7 @@ function things(c) {
     if (e.g) { if (p.b) put(on(L.top), p.b, x, y, .45, [.55, .8, 1]); continue }     // a blueprint that is not built yet
     if (p.s) put(on(L.shadow), p.s, x, y, .5)
     if (p.b) put(on(t === 'resource' ? L.ore : t === 'pipe' || t === 'heat-pipe' ? L.flat : L.obj), p.b, x, y)
+    if (p.m && !s.cs && e.p >= 0) c.tint = true       // wears a player's colour
     if (p.m) put(on(L.obj), p.m, x, y, 1, s.cs ? s.cs[Math.floor((e.v || 0) / 100) % s.cs.length] ?? s.cs[0] : e.p < 0 ? c.d.c[-e.p - 1] : (e.p && owners.get(e.p)) || (s.c ?? owners.get(0) ?? ORANGE))
     if (t === 'inserter') { const a = get(s, k + 't'); if (a?.b) put(on(L.top), a.b, x, y) }
   }
@@ -210,6 +215,7 @@ function things(c) {
   c.m ??= {}
   for (const k in c.m) if (!ls[k]) c.m[k].runs = []
   for (const k in ls) upload(c.m[k] ??= mesh(), ls[k], gl.STATIC_DRAW)
+  c.d = null      // it is all on the graphics card now
 }
 function drop(c) { for (const m of [c.ground, c.wire, ...Object.values(c.m ?? {})]) if (m) { gl.deleteBuffer(m.b); gl.deleteVertexArray(m.vao) } }
 
@@ -284,7 +290,7 @@ function settled(c) { for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) 
 function prepare(c, until) {
   if ((c.stale || c.old) && performance.now() < until && (c.ground || performance.now() - c.at > 1500 || settled(c))) {
     if (c.stale && (settled(c) || !c.ground)) { ground(c); c.stale = !settled(c) }
-    if (c.old) { things(c); c.old = false }
+    if (c.old) things(c)
   }
   // shown only once all its pictures have arrived, so nothing pops in half finished
   if (!c.shown && c.ground && c.m) { let ok = true; for (const m of [c.ground, ...Object.values(c.m)]) for (const r of m.runs) for (const p of r.pages) if (!sheet(p).ready) ok = false; c.shown = ok }
@@ -351,7 +357,7 @@ function build(rx, ry, r, size) {
     if (c.old || (inside && (c.stale || !c.ground))) {
       if (performance.now() > deadline) { missing++; continue }
       if (inside && (c.stale || !c.ground)) { if (settled(c)) { ground(c); c.stale = false } else if (!c.ground) { missing++; continue } }
-      if (c.old) { things(c); c.old = false }
+      if (c.old) things(c)
     }
     (inside ? vis : edge).push(c)
   }
@@ -401,10 +407,11 @@ function frame(now) {
   for (const t = performance.now(); uploads.length && performance.now() - t < 3;) uploads.shift()()
   dl.forEach(l => l.clear()); deadline = performance.now() + 9
   if (close) {
-    const vis = [], until = performance.now() + 9, M = 2
+    const vis = [], until = performance.now() + 9, M = 2; let wait = 0
     // what is on screen first, then a margin around it so moving never shows unfinished ground
     const x0 = Math.floor((X0 - 5) / 32), x1 = Math.floor((X1 + 5) / 32), y0 = Math.floor((Y0 - 5) / 32), y1 = Math.floor((Y1 + 8) / 32)
-    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { const c = want(cx, cy); if (c && prepare(c, until)) vis.push(c) }
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) { const c = want(cx, cy); if (c && prepare(c, until)) vis.push(c); else if (index.has(K(cx, cy))) wait++ }
+    stats.wait = wait
     for (let cy = y0 - M; cy <= y1 + M; cy++) for (let cx = x0 - M; cx <= x1 + M; cx++) if (cy < y0 || cy > y1 || cx < x0 || cx > x1) { const c = want(cx, cy, 20); if (c) prepare(c, until) }
     stats.chunks = vis.length
     const pass = k => layer(vis, k, sx, sy), moving = cam.z >= 12
@@ -437,14 +444,14 @@ function frame(now) {
     for (const v of st.trains) if (v.s === surf) dl[1].add(v.x - bx - k / 2, v.y - by - k / 2, k, k, 0, 0, 0, 0, 1, .85, .3, 1, -1)
     upload(dyn[1], dl[1], gl.STREAM_DRAW); draw(dyn[1], sx(bx), sy(by))
   }
-  if (chunks.size > 900) for (const [k, c] of chunks) if (now - c.used > (chunks.size > 2500 ? 1500 : 5000) && !c.busy) { drop(c); chunks.delete(k) }
+  if (chunks.size > KEEP) for (const [k, c] of chunks) if (now - c.used > 5000 && !c.busy) { drop(c); chunks.delete(k) }
   fill(close)
   labels()
   people(st.players)
   const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3)].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }
 setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}/${cam.y.toFixed(1)}/${cam.z.toFixed(3)}`)
-  for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
+  for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : KEEP > 900 && k.endsWith('h.webp') ? Infinity : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
 
 // ---- connection ----
 let sock, worlds = []
@@ -472,7 +479,7 @@ function connect() {
     else if (m.type === 'live') { if (m.s === surf) { herd.push({at: performance.now(), g: arr(m.g), m: new Map(arr(m.m).map((o, i) => [o[0] || 'x' + i, o]))}); if (herd.length > 8) herd.shift() } }
     else if (m.type === 'labels') {
       signs = arr(m.tags).map(t => [t[0], t[1], t[2], String(t[3]).replace(/\[(?:item|entity|fluid|virtual-signal|technology|recipe|planet|quality|tile|img|space-location|color|\/color|font|\/font)[^\]]*\]/g, '').trim(), t[4]]).filter(t => t[3])
-      const was = [...owners].join(); owners.clear(); for (const c of arr(m.colors)) owners.set(c[0], c.slice(1)); if ([...owners].join() !== was) { for (const c of chunks.values()) if (c.g) c.old = true; for (const a of areas.values()) a.v = 0 }
+      const was = [...owners].join(); owners.clear(); for (const c of arr(m.colors)) owners.set(c[0], c.slice(1)); if ([...owners].join() !== was) { for (const c of chunks.values()) if (c.g && c.tint) c.rev = -2; for (const a of areas.values()) a.v = 0 }
     }
     else if (m.type === 'stats') { nums = m; board() }
     else if (m.type === 'chunk') seen(...m.c)
