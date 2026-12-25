@@ -14,9 +14,14 @@
 |---|---|
 | Players, trains, vehicles | about 4 times a second |
 | Enemies, robots, signals | up to 3 times a second, only for the area a browser shows, only where the force has vision |
-| Changed chunks | once a second |
+| Alt mode | every 8 seconds or so, only the part somebody looks at with alt mode on |
+| Changed chunks | once a second, in small pieces while people play |
 | Tags and station names | every 2 seconds |
 | Numbers | every 3 seconds |
+
+## What it costs the game
+
+Factorio runs every command on the server and on each player's own computer, so a slow one is felt by everybody. Each command therefore reports how long it really took, and the map waits long enough afterwards to stay under 1% of the game's time while people play. Player positions are the only thing that does not wait; they take about 0.03 ms. If the game drops below 54 updates a second, everything else stops until it has recovered. The number of people looking at the map makes no difference to this limit.
 
 The first time, the map reads everything discovered, whether or not anybody has the page open. That took about a minute for 2,500 chunks on an empty server, and is slower while people play so the game stays smooth. It is remembered in `cache/`, so later starts show everything at once. With no browser open only changed chunks are asked for.
 
@@ -35,12 +40,13 @@ From the environment, or from `config.json`; the environment wins.
 | `RCON_PASSWORD` or `RCON_PASSWORD_FILE` | `rcon_password` | |
 | `WEB_HOST` | `web_host` | `127.0.0.1` |
 | `WEB_PORT` | `web_port` | `8090` |
+| `EXTRAS` | | `on`; `off` disables alt mode |
 
 For Docker, `.env` takes `FACTORIO_DATA` and `MAP_PORT`.
 
 ## Not drawn
 
-Items on belts, working machine animations, spidertron legs, the joints between cargo bays, shadows and railings of elevated rails, and the exact variation of some ground details. The map is always in daylight.
+Items on belts, moving belts, working machine animations, spidertron legs, the joints between cargo bays, shadows and railings of elevated rails, and the exact variation of some ground details. The map is always in daylight.
 
 ## Factorio's CPU and memory
 

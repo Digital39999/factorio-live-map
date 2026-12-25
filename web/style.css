@@ -19,3 +19,5 @@ button:hover{background:#ffffff14}button:focus-visible{outline:2px solid #8ab4ff
 @media(max-width:1000px){.stats{bottom:74px}}
 @media(max-width:640px){.stats{bottom:122px}#tools{top:auto;bottom:74px}#players{right:14px!important}}
 #note{position:fixed;right:14px;top:58px;padding:8px 12px;border-radius:9px;background:#6b2320;display:none}#note.on{display:block}
+
+body.plain .extra{display:none}

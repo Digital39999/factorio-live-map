@@ -1,5 +1,5 @@
 """Live map server: asks Factorio what changed over RCON and pushes it to browsers.  Run: python server/app.py"""
-import asyncio, heapq, gzip, io, json, os, sqlite3, sys, time
+import asyncio, heapq, gzip, io, json, os, re, sqlite3, sys, time
 import numpy as np
 import psutil
 from aiohttp import web, WSMsgType
@@ -16,6 +16,13 @@ def config():
             'web_host': env('WEB_HOST') or c.get('web_host', '127.0.0.1'), 'web_port': int(env('WEB_PORT') or c.get('web_port', 8090))}
 CFG = config()
 if not os.path.exists(ROOT + '/cache/sprites/sprites.json'): sys.exit('No graphics yet. Run setup on a computer that has the game, then copy cache/sprites here.')
+# How much of the game's time the map may use. Every command also runs on each player's own computer, so while people
+# play it stays at 1 % at most, and everything except player positions stops when the game itself falls behind.
+SHARE, SHARE_EMPTY = .01, .5
+ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-container', 'infinity-container', 'inserter', 'splitter', 'storage-tank', 'beacon'}
+# EXTRAS=off switches off alt mode for everybody; the game is then never asked for it
+EXTRAS = (os.environ.get('EXTRAS') or 'on').strip().lower() not in ('off', '0', 'false', 'no')
+MAX_VIEWERS = 200
 REG = 16   # chunks per overview picture side
 
 class World:
@@ -27,12 +34,32 @@ class World:
         s.wake = asyncio.Event()
         s.db = sqlite3.connect(ROOT + '/cache/world.sqlite'); s.db.execute('create table if not exists c(k text primary key, gz blob)')
         s.seed, s.fresh, s.proc = None, True, None
+        s.playing, s.slow, s.free, s.turn, s.only, s.cost, s.ahead = 1, False, 0.0, asyncio.Lock(), set(), {}, 0
+        s.alts, s.told = set(), set()
+    async def ask(s, cmd, now=False, later=False):
+        """Every question to the game goes through here. It pays for its cost with a pause before the next one."""
+        if now: raw = await s.live.call(cmd)
+        else:
+            t = time.time()
+            while later and s.ahead and time.time() - t < 1: await asyncio.sleep(.01)      # what people look at goes first
+            s.ahead += not later
+            try: await s.turn.acquire()
+            finally: s.ahead -= not later
+            try:
+                while s.slow or time.time() < s.free: await asyncio.sleep(.5 if s.slow else max(.001, s.free - time.time()))
+                raw = await s.rcon.call(cmd)
+            finally: s.turn.release()
+        text, _, cost = raw.rpartition('#'); ms = float(re.search(r'[\d.]+', cost)[0]) if cost else 5
+        s.free = max(s.free, time.time()) + ms / 1000 / (SHARE if s.playing else SHARE_EMPTY)
+        q = s.cost.setdefault(cmd.split()[0], [0, 0, 0]); q[0] += 1; q[1] += ms; q[2] = max(q[2], ms)
+        return text.strip()
     async def send(s, msg, surface=None):
         text = json.dumps(msg, separators=(',', ':'))
-        for ws, c in list(s.clients.items()):
-            if surface in (None, c['s']):
-                try: await asyncio.wait_for(ws.send_str(text), 5)
-                except Exception: s.clients.pop(ws, None)
+        await asyncio.gather(*[s.push(ws, text) for ws, c in list(s.clients.items()) if surface in (None, c['s'])])
+    async def push(s, ws, text):      # somebody with a stuck connection is dropped, so nobody else waits for them
+        try: await asyncio.wait_for(ws.send_str(text), 3)
+        except Exception:
+            if s.clients.pop(ws, None) and ws._req and ws._req.transport: ws._req.transport.abort()
     def digest(s, key, gz):
         """Keeps the packed chunk, its ground colours, and coloured boxes for the overview."""
         d = json.loads(gzip.decompress(gz)); n = d['n']; t = d['t'] or []
@@ -46,6 +73,9 @@ class World:
             if e[3] in (4, 12): b = [b[1], b[0], b[3], b[2]]
             x0, y0 = int(np.floor(e[1] + b[0] + .2)), int(np.floor(e[2] + b[1] + .2)); x1, y1 = int(np.ceil(e[1] + b[2] - .2)), int(np.ceil(e[2] + b[3] - .2))
             boxes.append((x0, y0, max(x1, x0 + 1), max(y1, y0 + 1), c, .4 if s.sp['types'].get(name) == 'tree' else 1))
+        for known, kinds in ((s.alts, ALT),):
+            cells = {(key[0], int(e[1] // 16), int(e[2] // 16)) for e in d['e'] or [] if not e[5] and s.sp['types'].get(n[e[0]]) in kinds}
+            known.difference_update({(key[0], key[1] * 2 + a, key[2] * 2 + b) for a in (0, 1) for b in (0, 1)} - cells); known |= cells
         old = s.chunks.get(key)
         s.chunks[key] = (gz, ground.reshape(32, 32, 3) if len(ground) == 1024 else None, boxes, (old[3] + 1) if old else int(time.time()))
         for dx in (-1, 0, 1):
@@ -53,6 +83,7 @@ class World:
     def region(s, sf, rx, ry):
         k = (sf, rx, ry)
         if k in s.regions: return s.regions[k]
+        if not any((sf, x, y) in s.chunks for x in range(rx * REG, rx * REG + REG) for y in range(ry * REG, ry * REG + REG)): return None
         N = REG * 32; im = np.zeros((N, N, 4), np.uint8); ox, oy = rx * N, ry * N; around = []
         for cy in range(ry * REG - 1, ry * REG + REG + 1):
             for cx in range(rx * REG - 1, rx * REG + REG + 1):
@@ -66,7 +97,7 @@ class World:
                 if x0 < x1 and y0 < y1: im[y0:y1, x0:x1, :3] = c if a == 1 else im[y0:y1, x0:x1, :3] * (1 - a) + np.array(c) * a
         b = io.BytesIO(); Image.fromarray(im).save(b, 'PNG', compress_level=3); s.regions[k] = b.getvalue(); return s.regions[k]
     async def refresh_surfaces(s):
-        sf = json.loads(await s.rcon.call('lm_surfaces')); seed = next((q['seed'] for q in sf if q['i'] == 1), 0)
+        sf = json.loads(await s.ask('lm_surfaces')); seed = next((q['seed'] for q in sf if q['i'] == 1), 0)
         if seed != s.seed:
             s.seed, s.chunks, s.regions, s.todo, s.surfaces = seed, {}, {}, {}, []
             for k, gz in s.db.execute('select k, gz from c where k like ?', (f'{seed}:%',)): s.digest(tuple(map(int, k.split(':')[1:])), gz)
@@ -74,17 +105,23 @@ class World:
         if sf != s.surfaces:
             new = {q['i'] for q in sf} - {q['i'] for q in s.surfaces}; s.surfaces = sf
             for i in new:
-                for c in filter(None, (await s.rcon.call(f'lm_chunks {i}')).split(';')): s.todo[(i, *map(int, c.split(',')))] = 1
+                for c in filter(None, (await s.ask(f'lm_chunks {i}')).split(';')): s.todo[(i, *map(int, c.split(',')))] = 1
             s.wake.set(); await s.send({'type': 'surfaces', 'surfaces': sf})
     async def poll(s):
-        last = 0
+        last, seen = 0, None
         while True:
             try:
-                if time.time() - last > 5: await s.refresh_surfaces(); last = time.time()
-                d = await s.rcon.call('lm_dirty')
-                if d:
-                    for k in d.split(';'): s.todo[tuple(map(int, k.split(':')))] = 0     # 0 = just changed, goes first
-                    s.wake.set()
+                head, *d = (await s.ask('lm_dirty', True)).split(';'); tick, s.playing = map(int, head.split()); t = time.time()
+                if seen and t - seen[0] >= 3:
+                    ups = (tick - seen[1]) / (t - seen[0]); s.slow = bool(s.playing) and ups < (57 if s.slow else 54); seen = (t, tick)
+                seen = seen or (t, tick)
+                for q in d:
+                    *k, kind = map(int, q.split(':')); k = tuple(k)
+                    if kind == 1 and k in s.chunks and (k not in s.todo or k in s.only): s.only.add(k)
+                    else: s.only.discard(k)
+                    s.todo[k] = 0     # 0 = just changed, goes first
+                if d: s.wake.set()
+                if not s.slow and time.time() - last > 15: await s.refresh_surfaces(); last = time.time()
                 if not s.online: s.online = True; await s.send({'type': 'online', 'v': True})
             except asyncio.CancelledError: raise
             except Exception as e:
@@ -94,17 +131,49 @@ class World:
             await asyncio.sleep(1)
     async def positions(s):
         while True:
+            rest = .2
             if s.clients and s.online:
-                try: st = json.loads(await s.live.call('lm_state')); st['type'] = 'state'; await s.send(st)
+                try:
+                    st = json.loads(await s.ask('lm_state', True)); st['type'] = 'state'; await s.send(st)
+                    n, ms, _ = s.cost['lm_state']; rest = 1 if s.slow else min(1, max(.2, ms / n / 1000 / SHARE / .4))     # many trains: a little less often
                 except asyncio.CancelledError: raise
                 except Exception: await asyncio.sleep(1)
-            await asyncio.sleep(.2)
+            await asyncio.sleep(rest)
+    async def squares(s, kind, flag, known, gap):
+        """Alt mode: only the squares somebody is looking at from close by, the longest waiting ones first."""
+        each, cmd, last = .5, 'lm_' + kind, {}
+        while True:
+            now, want = time.time(), {}
+            for ws, c in s.clients.items():
+                if not c.get(flag) or not c.get('v'): continue
+                x0, y0, x1, y1 = c['v']
+                for y in range(y0 * 2, min(y1, y0 + 11) * 2 + 2):
+                    for x in range(x0 * 2, min(x1, x0 + 11) * 2 + 2):
+                        k = (c['s'], x, y)
+                        if k in known and (now - last.get(k, 0) > gap or (k, ws) not in s.told): want.setdefault(k, []).append(ws)
+            if not want or not s.online: await asyncio.sleep(.1); continue
+            due = lambda k: last.get(k, 0)
+            first = min(want, key=due); near = (k for k in want if k[0] == first[0])
+            ks = heapq.nsmallest(max(1, min(12, int(1.5 / each))), near, key=due)
+            try:
+                before = s.cost.get(cmd, [0, 0])[1]
+                raw = (await s.ask(f'{cmd} {first[0]}' + ''.join(' %d %d' % k[1:] for k in ks))).split('\n')
+                each = max(.02, each * .7 + (s.cost[cmd][1] - before) / len(ks) * .3); out, now = {}, time.time()
+                for k, r in zip(ks, raw):
+                    last[k] = now
+                    for ws in want[k]: s.told.add((k, ws)); out.setdefault(ws, []).append('[%d,%d,%s]' % (*k[1:], r))
+                await asyncio.gather(*[s.push(ws, '{"type":"%s","s":%d,"c":[%s]}' % (kind, first[0], ','.join(v))) for ws, v in out.items()])
+                if len(last) > 20000: last.clear()
+                if len(s.told) > 50000: s.told.clear()
+            except asyncio.CancelledError: raise
+            except Exception: await asyncio.sleep(1)
+    async def alt(s): await s.squares('alt', 'a', s.alts, 8)
     async def labels(s):
         last = None
         while True:
             if s.clients and s.online:
                 try:
-                    raw = await s.rcon.call('lm_labels')
+                    raw = await s.ask('lm_labels')
                     if raw != last or s.fresh: last, s.fresh = raw, False; await s.send({**json.loads(raw), 'type': 'labels'})
                 except asyncio.CancelledError: raise
                 except Exception: pass
@@ -122,7 +191,7 @@ class World:
                 d = {'type': 'stats'}
                 if s.online:
                     try:
-                        d['game'] = json.loads(await s.rcon.call('lm_stats'))
+                        d['game'] = json.loads(await s.ask('lm_stats'))
                     except asyncio.CancelledError: raise
                     except Exception: d.pop('game', None)
                 try:
@@ -133,53 +202,81 @@ class World:
             await asyncio.sleep(3)
     async def moving(s):
         while True:
-            took = 0
             for ws, c in list(s.clients.items()):
                 if not c.get('v') or not s.online: continue
                 x0, y0, x1, y1 = c['v']; x1, y1 = min(x1, x0 + 11), min(y1, y0 + 11)      # never more than the closest views need
                 try:
-                    t = time.time(); d = json.loads(await s.live.call(f"lm_live {c['s']} {x0} {y0} {x1} {y1}")); took += time.time() - t
-                    if 'error' not in d: await asyncio.wait_for(ws.send_json({**d, 'type': 'live', 's': c['s']}), 5)
+                    d = json.loads(await s.ask(f"lm_live {c['s']} {x0} {y0} {x1} {y1}"))
+                    if 'error' not in d: await s.push(ws, json.dumps({**d, 'type': 'live', 's': c['s']}))
                 except asyncio.CancelledError: raise
                 except Exception: pass
-            await asyncio.sleep(max(.35, took * 5))
+            await asyncio.sleep(.35)
     def next_chunks(s, n):
         def score(k):
             near = min((abs(k[1] - c['x']) + abs(k[2] - c['y']) for c in s.clients.values() if c['s'] == k[0]), default=9999)
             return (s.todo[k] and k in s.chunks, near)      # just changed or never read before a re-check, then nearest first
         return heapq.nsmallest(n, s.todo, key=score)
     async def crawl(s):
-        """Reads everything discovered, whether or not anybody looks. A chunk costs the game about 5 ms."""
-        playing = 1
+        """Reads everything discovered, whether or not anybody looks. While people play only new and changed parts are read,
+        in small pieces. Checking again what is already known waits until nobody is playing."""
         while True:
-            if not s.todo: s.wake.clear(); await s.wake.wait()
-            ks = s.next_chunks(2 if playing else 8); new = any(k not in s.chunks or s.todo[k] == 0 for k in ks)
-            for k in ks: s.todo.pop(k)
+            if not s.todo or not s.online: s.wake.clear(); await s.wake.wait() if not s.todo else await asyncio.sleep(.5); continue
+            ks = s.next_chunks(1 if s.playing else 1 if any(c.get('a') for c in s.clients.values()) else 8)
+            if s.playing and s.todo[ks[0]] and ks[0] in s.chunks: await asyncio.sleep(1); continue
+            only = {k for k in ks if k in s.only}
+            for k in ks: s.todo.pop(k); s.only.discard(k)
             try:
-                head, *raws = (await s.rcon.call('lm_many ' + ';'.join('%d %d %d' % k for k in ks))).split('\n'); playing = int(head)
-                for k, raw in zip(ks, raws):
+                if s.playing: got = [await s.pieces(ks[0], range(4, 12) if ks[0] in only else range(12))]
+                else: got = (await s.ask('lm_many ' + ';'.join('%d %d %d' % k for k in ks), later=True)).split('\n')[1:]
+                for k, raw in zip(ks, got):
                     if not raw or raw.startswith('{"error"'): continue
                     gz = gzip.compress(raw.encode(), 5, mtime=0)
                     if k not in s.chunks or s.chunks[k][0] != gz:
                         s.digest(k, gz); s.db.execute('insert or replace into c values(?,?)', (':'.join(map(str, (s.seed, *k))), gz))
                         await s.send({'type': 'chunk', 'c': [k[1], k[2], s.chunks[k][3]]}, k[0])
-                s.db.commit(); await asyncio.sleep((.05 if new else .25) if playing else .005)      # leaves the game most of its time
+                s.db.commit(); await asyncio.sleep(.005)
             except asyncio.CancelledError: raise
-            except Exception:
-                for k in ks: s.todo.setdefault(k, 1)
+            except Exception as e:
+                print('Reading the map:', repr(e)[:200])
+                for k in ks: s.todo.setdefault(k, 1 if k in s.chunks else 0)
                 await asyncio.sleep(2)
+    async def pieces(s, k, which):
+        """One chunk put together from small reads; parts that were not asked for stay as they were."""
+        out, ids = {'x': k[1], 'y': k[2], 'n': [], 't': [], 'e': [], 'd': [], 'w': [], 'c': []}, {}
+        def add(d, what):
+            n = d['n'] or []; at = lambda i: ids.setdefault(n[i], len(ids)); base = len(out['c'])
+            if 't' in what: out['t'] += [v if i % 2 else at(v) for i, v in enumerate(d['t'] or [])]
+            if 'd' in what: out['d'] += [v if i % 4 else at(v) for i, v in enumerate(d['d'] or [])]
+            if 'e' in what:
+                out['e'] += [[at(e[0]), *e[1:6], e[6] - base if e[6] < 0 else e[6]] for e in d['e'] or []]
+                out['w'] += [at(v) if i % 8 in (2, 6) else v for i, v in enumerate(d['w'] or [])]; out['c'] += d['c'] or []
+        if 0 not in which: add(json.loads(gzip.decompress(s.chunks[k][0])), 't')
+        for p in which:
+            d = json.loads(await s.ask('lm_part %d %d %d %d' % (*k, p), later=True))
+            if 'error' in d or d.get('hidden'): return ''
+            add(d, 'ted')
+        out['n'] = list(ids); return json.dumps(out, separators=(',', ':'))
 
+PACKS = web.AppKey('packs', asyncio.Semaphore)
 W = web.AppKey('w', World)
 async def ws(rq):
-    w = rq.app[W]; s = web.WebSocketResponse(heartbeat=20, compress=True); await s.prepare(rq)
-    await s.send_json({'type': 'surfaces', 'surfaces': w.surfaces}); await s.send_json({'type': 'online', 'v': w.online})
+    w = rq.app[W]; s = web.WebSocketResponse(heartbeat=20, compress=True, max_msg_size=2048)
+    if len(w.clients) >= MAX_VIEWERS: raise web.HTTPServiceUnavailable(text='Too many viewers')
+    await s.prepare(rq)
+    await s.send_json({'type': 'extras', 'v': EXTRAS}); await s.send_json({'type': 'surfaces', 'surfaces': w.surfaces}); await s.send_json({'type': 'online', 'v': w.online})
     w.clients[s] = {'s': 1, 'x': 0, 'y': 0}; w.fresh = True
     try:
         async for m in s:
             if m.type != WSMsgType.TEXT: continue
-            d = json.loads(m.data); w.clients[s] = {'s': int(d['s']), 'x': int(d['x']), 'y': int(d['y']), 'v': [int(q) for q in d['v'][:4]] if d.get('v') else None}
+            try:
+                d = json.loads(m.data); v = d.get('v'); c = {'s': int(d['s']), 'x': int(d['x']), 'y': int(d['y']), 'v': [int(q) for q in v] if v else None, 'a': EXTRAS and bool(d.get('a'))}
+                if v and len(v) != 4 or any(abs(q) > 40000 for q in (c['s'], c['x'], c['y'], *(c['v'] or ()))): raise ValueError
+            except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError): break
+            if s not in w.clients: break
+            if c['s'] != w.clients[s]['s'] or d.get('list'): w.told = {t for t in w.told if t[1] is not s}
+            w.clients[s] = c
             if d.get('list'): await s.send_json({'type': 'index', 's': int(d['s']), 'c': [[k[1], k[2], c[3]] for k, c in w.chunks.items() if k[0] == int(d['s'])]})
-    finally: w.clients.pop(s, None)
+    finally: w.clients.pop(s, None); w.told = {t for t in w.told if t[1] is not s}
     return s
 async def chunk(rq):
     c = rq.app[W].chunks.get(tuple(int(rq.match_info[k]) for k in 'sxy'))
@@ -193,12 +290,15 @@ def bundle(c, s, rx, ry):
             if q: out.append(b'%d %d %d ' % (x, y, q[3]) + gzip.decompress(q[0]).strip())
     return gzip.compress(b'\n'.join(out), 1)
 async def area(rq):      # 16 x 16 chunks and the ones around them, one per line
-    b = await asyncio.to_thread(bundle, rq.app[W].chunks, *[int(rq.match_info[k]) for k in 'sxy'])
+    async with rq.app[PACKS]: b = await asyncio.to_thread(bundle, rq.app[W].chunks, *[int(rq.match_info[k]) for k in 'sxy'])      # two at a time, however many ask
     return web.Response(body=b, headers={'Content-Encoding': 'gzip', 'Content-Type': 'text/plain', 'Cache-Control': 'no-store'})
-async def region(rq): return web.Response(body=rq.app[W].region(*[int(rq.match_info[k]) for k in 'sxy']), content_type='image/png', headers={'Cache-Control': 'max-age=86400'})
+async def region(rq):
+    b = rq.app[W].region(*[int(rq.match_info[k]) for k in 'sxy'])
+    if not b: raise web.HTTPNotFound()
+    return web.Response(body=b, content_type='image/png', headers={'Cache-Control': 'max-age=86400'})
 async def index(rq): return web.FileResponse(ROOT + '/web/index.html', headers={'Cache-Control': 'no-cache'})
 async def life(app):
-    w = app[W]; ts = [asyncio.create_task(f()) for f in (w.poll, w.positions, w.crawl, w.labels, w.moving, w.stats)]; yield
+    w = app[W]; ts = [asyncio.create_task(f()) for f in (w.poll, w.positions, w.alt, w.crawl, w.labels, w.moving, w.stats)]; yield
     for t in ts: t.cancel()
 @web.middleware
 async def fresh(rq, handler):
@@ -206,7 +306,7 @@ async def fresh(rq, handler):
     if rq.path.startswith(('/web/', '/sprites/')): r.headers['Cache-Control'] = 'no-cache'
     return r
 async def make():
-    app = web.Application(middlewares=[fresh]); app[W] = World(); app.cleanup_ctx.append(life)
+    app = web.Application(middlewares=[fresh]); app[W] = World(); app[PACKS] = asyncio.Semaphore(2); app.cleanup_ctx.append(life)
     app.add_routes([web.get('/', index), web.get('/ws', ws), web.get(r'/chunk/{s:\d+}/{x:-?\d+}/{y:-?\d+}', chunk), web.get(r'/area/{s:\d+}/{x:-?\d+}/{y:-?\d+}', area), web.get(r'/region/{s:\d+}/{x:-?\d+}/{y:-?\d+}', region),
                     web.static('/web', ROOT + '/web'), web.static('/sprites', ROOT + '/cache/sprites')])
     return app

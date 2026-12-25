@@ -10,11 +10,21 @@ for _, t in pairs{"character","unit","spider-unit","spider-leg","segment","segme
   "artillery-projectile","artillery-flare","temporary-container","flying-text","lightning","leaf-particle"} do SKIP[t] = true end
 
 local function store()
-  if not storage.livemap then storage.livemap = {dirty = {}} end
-  return storage.livemap
+  local m = storage.livemap
+  if not m then m = {dirty = {}}; storage.livemap = m end
+  if not m.cars then      -- once: later ones are added when they are built
+    m.cars, m.seen = {}, {}
+    for _, s in pairs(game.surfaces) do
+      for _, e in pairs(s.find_entities_filtered{type = {"car", "spider-vehicle"}}) do m.cars[e.unit_number] = e end
+      for c in s.get_chunks() do if game.forces.player.is_chunk_charted(s, c) then m.seen[s.index .. ":" .. c.x .. ":" .. c.y] = true end end
+    end
+  end
+  return m
 end
-local function mark(surface, x, y)
-  store().dirty[surface.index .. ":" .. math.floor(x / 32) .. ":" .. math.floor(y / 32)] = true
+-- 1 = buildings changed, 2 = the ground too
+local function mark(surface, x, y, all)
+  local d, k = store().dirty, surface.index .. ":" .. math.floor(x / 32) .. ":" .. math.floor(y / 32)
+  if all or not d[k] then d[k] = all and 2 or 1 end
 end
 -- neighbours change shape too (belts, pipes, walls), so mark one tile around
 local function mark_entity(e)
@@ -24,7 +34,9 @@ local function mark_entity(e)
   mark(s, b.left_top.x - 1, b.right_bottom.y + 1); mark(s, b.right_bottom.x + 1, b.right_bottom.y + 1)
 end
 local function on_entity(ev)
-  local e = ev.entity or ev.destination; mark_entity(e)
+  local e = ev.entity or ev.destination
+  if e and e.valid and (e.type == "car" or e.type == "spider-vehicle") then store().cars[e.unit_number] = e; return end
+  mark_entity(e)
   if e and e.valid and e.type == "electric-pole" then
     local ok, c = pcall(function() return e.get_wire_connector(defines.wire_connector_id.pole_copper, true).connections end)
     if ok then for _, w in pairs(c) do mark_entity(w.target.owner) end end
@@ -32,11 +44,13 @@ local function on_entity(ev)
 end
 local function on_tiles(ev)
   local s = game.surfaces[ev.surface_index]
-  if s then for _, t in pairs(ev.tiles) do mark(s, t.position.x, t.position.y) end end
+  if s then for _, t in pairs(ev.tiles) do mark(s, t.position.x, t.position.y, true) end end
 end
 local function on_chart(ev)
   local s = ev.surface_index and game.surfaces[ev.surface_index]
-  if s then mark(s, ev.position.x * 32, ev.position.y * 32) end
+  if not s then return end
+  local seen, k = store().seen, s.index .. ":" .. ev.position.x .. ":" .. ev.position.y      -- radars chart the same land over and over
+  if not seen[k] then seen[k] = true; mark(s, ev.position.x * 32, ev.position.y * 32, true) end
 end
 
 M.events = {}
@@ -46,7 +60,7 @@ end
 on({"on_built_entity","on_robot_built_entity","on_space_platform_built_entity","script_raised_built","script_raised_revive",
   "on_player_mined_entity","on_robot_mined_entity","on_space_platform_mined_entity","script_raised_destroy","on_entity_died",
   "on_player_rotated_entity","on_player_flipped_entity","on_resource_depleted","on_entity_cloned","on_tower_planted_seed",
-  "on_tower_mined_plant"}, on_entity)
+  "on_tower_mined_plant","on_biter_base_built"}, on_entity)
 on({"on_player_built_tile","on_robot_built_tile","on_space_platform_built_tile","on_player_mined_tile","on_robot_mined_tile",
   "on_space_platform_mined_tile","script_raised_set_tiles"}, on_tiles)
 on({"on_chunk_charted"}, on_chart)
@@ -116,27 +130,32 @@ local function pole_turn(e)
   return math.floor(math.atan2(b, a) / 2 / (math.pi / 4) + 0.5) % 4 * 2
 end
 
-local function chunk(surface, cx, cy)
+-- part: nothing = the whole chunk, 0-3 = eight rows of ground, 4-7 = the buildings of one quarter, 8-11 = its decorations
+local function chunk(surface, cx, cy, part)
   local out = {x = cx, y = cy, n = {}, t = {}, e = {}, d = {}, w = {}, c = {}}
   if not game.forces.player.is_chunk_charted(surface, {cx, cy}) then out.hidden = true; return out end
   local ids, names = {}, out.n
   local function id(n) local i = ids[n]; if not i then i = #names; names[i + 1] = n; ids[n] = i end; return i end
   local ox, oy, last, run, t = cx * 32, cy * 32, nil, 0, out.t
   local get = surface.get_tile
-  for y = oy, oy + 31 do for x = ox, ox + 31 do
+  local y1, y2 = oy, oy + 31
+  if part then y1 = oy + part * 8; y2 = part < 4 and y1 + 7 or y1 - 1 end
+  for y = y1, y2 do for x = ox, ox + 31 do
     local n = get(x, y).name
     if n == last then run = run + 1 else
       if last then t[#t + 1] = id(last); t[#t + 1] = run end
       last, run = n, 1
     end
   end end
-  t[#t + 1] = id(last); t[#t + 1] = run
-  for _, e in pairs(surface.find_entities_filtered{area = {{ox, oy}, {ox + 32, oy + 32}}}) do
+  if last then t[#t + 1] = id(last); t[#t + 1] = run end
+  local ax, ay, size = ox, oy, 32
+  if part then ax, ay, size = ox + part % 2 * 16, oy + (part % 4 > 1 and 16 or 0), 16 end
+  if not part or part > 3 and part < 8 then for _, e in pairs(surface.find_entities_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
     local ty, ghost = e.type, false
     if ty == "entity-ghost" then ty, ghost = e.ghost_type, true end
     if not SKIP[ty] then
       local p = e.position
-      if p.x >= ox and p.x < ox + 32 and p.y >= oy and p.y < oy + 32 then
+      if p.x >= ax and p.x < ax + size and p.y >= ay and p.y < ay + size then
         local f, turn = EXTRA[ty], nil
         if ty == "electric-pole" and not ghost then      -- each wire is sent once, by the pole with the lower number
           turn = pole_turn(e)
@@ -149,10 +168,11 @@ local function chunk(surface, cx, cy)
           ghost and 1 or 0, TINT[ty] and paint(e, out.c) or 0}
       end
     end
-  end
-  for _, d in pairs(surface.find_decoratives_filtered{area = {{ox, oy}, {ox + 32, oy + 32}}}) do
-    local o = out.d; o[#o + 1] = id(d.decorative.name); o[#o + 1] = d.position.x; o[#o + 1] = d.position.y; o[#o + 1] = d.amount
-  end
+  end end
+  if not part or part > 7 then for _, d in pairs(surface.find_decoratives_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
+    local o, p = out.d, d.position      -- the search also returns the row just past the edge
+    if p.x >= ax and p.x < ax + size and p.y >= ay and p.y < ay + size then o[#o + 1] = id(d.decorative.name); o[#o + 1] = p.x; o[#o + 1] = p.y; o[#o + 1] = d.amount end
+  end end
   return out
 end
 
@@ -170,10 +190,10 @@ local function state()
   for _, t in pairs(game.train_manager.get_trains{}) do
     for _, w in pairs(t.carriages) do local v = vehicle(w); v.s = w.surface_index; v.sp = r2(t.speed); out.trains[#out.trains + 1] = v end
   end
-  for _, s in pairs(game.surfaces) do
-    for _, e in pairs(s.find_entities_filtered{type = {"car", "spider-vehicle"}, force = "player"}) do
-      local v = vehicle(e); v.s = s.index; out.cars[#out.cars + 1] = v
-    end
+  local cars = store().cars
+  for k, e in pairs(cars) do
+    if not e.valid then cars[k] = nil
+    elseif e.force.name == "player" then local v = vehicle(e); v.s = e.surface_index; out.cars[#out.cars + 1] = v end
   end
   return out
 end
@@ -181,8 +201,11 @@ end
 local function command(name, fn)
   commands.add_command(name, "Live map (server only)", function(ev)
     if ev.player_index then return end
+    local cost = helpers.create_profiler()
     local ok, err = pcall(fn, ev.parameter or "")
+    cost.stop()
     if not ok then reply{error = tostring(err)} end
+    rcon.print({"", "#", cost})      -- what it really cost the game, so the map can stay inside its limit
   end)
 end
 function M.add_commands()
@@ -255,6 +278,54 @@ function M.add_commands()
     end
     reply(out)
   end)
+  command("lm_part", function(q)
+    local s, x, y, p = q:match("^(%d+) (-?%d+) (-?%d+) (%d+)$")
+    reply(chunk(game.surfaces[tonumber(s)], tonumber(x), tonumber(y), tonumber(p)))
+  end)
+  -- alt mode, in squares of 16 x 16 tiles, one line each: x, y, kind, then names. Kinds: 0 recipe, 1 contents, 2 filter, 3 modules
+  local INV = defines.inventory
+  local function top(inv, n)
+    local l, o = inv and inv.get_contents() or {}, {}
+    table.sort(l, function(a, b) return a.count > b.count or a.count == b.count and a.name < b.name end)
+    for i = 1, math.min(n, #l) do o[i] = l[i].name end
+    return o
+  end
+  local function filters(e, n)
+    local o = {}
+    for i = 1, math.min(e.filter_slot_count or 0, n) do local f = e.get_filter(i); f = f and (f.name or f); if type(f) == "table" then f = f.name end; if f then o[#o + 1] = f end end
+    return o
+  end
+  local function machine(e)
+    local r = e.get_recipe(); if not r and e.type == "furnace" then r = e.previous_recipe; r = r and r.name end
+    if r then return 0, {"r:" .. (type(r) == "string" and r or type(r.name) == "string" and r.name or r.name.name)} end
+  end
+  local function chest(e) return 1, top(e.get_inventory(INV.chest), 4) end
+  local ALT = {["assembling-machine"] = machine, ["furnace"] = machine, ["rocket-silo"] = machine, ["container"] = chest, ["logistic-container"] = chest,
+    ["infinity-container"] = chest, ["inserter"] = function(e) if e.use_filters then return 2, filters(e, 4) end end,
+    ["splitter"] = function(e) local f = e.splitter_filter; if f then return 2, {type(f.name) == "string" and f.name or f.name.name} end end,
+    ["storage-tank"] = function(e) local f = e.get_fluid(1); if f then return 0, {"f:" .. f.name} end end,
+    ["beacon"] = function(e) return 1, top(e.get_module_inventory(), 2) end}
+  local KINDS = {}; for k in pairs(ALT) do KINDS[#KINDS + 1] = k end
+  command("lm_alt", function(q)
+    local s, rest = q:match("^(%d+)(.*)$"); s = game.surfaces[tonumber(s)]
+    local lines = {}
+    for x, y in rest:gmatch(" (-?%d+) (-?%d+)") do
+      x, y = x * 16, y * 16; local o = {}
+      if s and game.forces.player.is_chunk_charted(s, {math.floor(x / 32), math.floor(y / 32)}) then
+        for _, e in pairs(s.find_entities_filtered{area = {{x, y}, {x + 16, y + 16}}, type = KINDS, force = "player"}) do
+          local p = e.position
+          if p.x >= x and p.x < x + 16 and p.y >= y and p.y < y + 16 then
+            local ok, kind, names = pcall(ALT[e.type], e)
+            if ok and names and #names > 0 then o[#o + 1] = "[" .. r2(p.x) .. "," .. r2(p.y) .. "," .. kind .. ',"' .. table.concat(names, '","') .. '"]' end
+            local inv = kind == 0 and try(function() return e.get_module_inventory() end); local m = inv and top(inv, 4) or {}
+            if #m > 0 then o[#o + 1] = "[" .. r2(p.x) .. "," .. r2(p.y) .. ',3,"' .. table.concat(m, '","') .. '"]' end
+          end
+        end
+      end
+      lines[#lines + 1] = "[" .. table.concat(o, ",") .. "]"
+    end
+    rcon.print(table.concat(lines, "\n"))
+  end)
   -- several chunks in one go; the first line says how many people are playing, so the map knows how gentle to be
   command("lm_many", function(q)
     local out = {tostring(#game.connected_players)}
@@ -265,11 +336,11 @@ function M.add_commands()
     rcon.print(table.concat(out, "\n"))
   end)
   command("lm_dirty", function()
-    local out = {}
-    for k in pairs(store().dirty) do out[#out + 1] = k end
+    local out = {game.tick .. " " .. #game.connected_players}
+    for k, v in pairs(store().dirty) do out[#out + 1] = k .. ":" .. v end
     store().dirty = {}
     rcon.print(table.concat(out, ";"))
   end)
-  command("lm_end", function() rcon.print("lm_end") end)
+  commands.add_command("lm_end", "Live map (server only)", function(ev) if not ev.player_index then rcon.print("lm_end") end end)
 end
 return M

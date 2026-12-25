@@ -18,6 +18,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Players** | In their own colour, with their name. Click one to follow. |
 | **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
+| **Alt mode** | Recipes, chest contents, filters and modules, like in the game. Press Alt. |
 | **Names** | Map tags and train stations. |
 | **Numbers** | Play time, research, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
 
@@ -59,6 +60,10 @@ docker compose up -d
 Open `http://your-server:8090`. That's it.
 
 > Already have your own compose file? Copy the `map` and `patch` parts into it. The map finds the RCON password by itself.
+
+**It stays out of the game's way.** While people play, the map may use at most 1% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode off for everyone.
+
+> Start it the first time while nobody is playing. It then reads the whole world in about a minute instead of slowly.
 
 <details>
 <summary><b>Without Docker</b></summary>

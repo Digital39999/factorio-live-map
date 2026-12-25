@@ -68,7 +68,8 @@ function texture(url, mip) {
   }
   t.used = performance.now(); return t
 }
-const pageUrl = p => p < S.tilePages ? `/sprites/t${p}.webp` : `/sprites/e${p - S.tilePages}.webp`
+const ITEMS = S.tilePages + S.pages
+const pageUrl = p => p >= ITEMS ? `/sprites/i${p - ITEMS}.webp` : p < S.tilePages ? `/sprites/t${p}.webp` : `/sprites/e${p - S.tilePages}.webp`
 
 class List {   // grows a flat instance array
   constructor(n = 256) { this.a = new Float32Array(n * STRIDE); this.n = 0; this.p = [] }
@@ -181,13 +182,13 @@ function ground(c) {
 }
 function things(c) {
   c.old = c.tint = false; if (!c.d) return
-  const ls = {}, on = k => ls[k] ??= new List(64), ox = c.cx * 32, oy = c.cy * 32; c.belts = []
+  const ls = {}, on = k => ls[k] ??= new List(64), ox = c.cx * 32, oy = c.cy * 32; 
   const es = (Array.isArray(c.d.e) ? c.d.e : []).map(e => ({n: c.d.n[e[0]], x: e[1], y: e[2], d: e[3], v: e[4], g: e[5], p: e[6]})).sort((a, b) => a.y - b.y || a.x - b.x)
   for (const e of es) {
     const s = S.ents[e.n], x = e.x - ox, y = e.y - oy
     if (!s) continue   // helper objects without a picture
     const t = s.t
-    if (t === 'transport-belt' && !e.g) { const k = keyOf(t, e.d, e.v), p = get(s, k + '.0'); c.belts.push([s, k, x, y]); if (p?.b) put(on(L.belt), p.b, x, y); continue }
+    if (t === 'transport-belt' && !e.g) { const k = keyOf(t, e.d, e.v), p = get(s, k + '.0'); if (p?.b) put(on(L.belt), p.b, x, y); continue }
     if (!e.g && t.includes('rail') && !t.includes('signal') && t !== 'rail-support' && t !== 'rail-ramp') {
       const up = t.startsWith('elevated')
       for (const [q, z] of [['a', L.railA], ['b', L.railB], ['c', L.railC]]) { const p = get(s, (e.d & 14) + q); if (p?.b) put(on(up ? L.up : z), p.b, x, y) }
@@ -257,6 +258,24 @@ function movers() {
   const [a, b] = herd; if (!a || performance.now() - herd.at(-1).at > 4000) return []; if (!b) return [...a.m.values()]
   const f = Math.min(1, Math.max(0, (t - a.at) / (b.at - a.at)))
   return [...b.m.values()].map(o => { const p = a.m.get(o[0]); return p && o[0] && Math.hypot(p[2] - o[2], p[3] - o[3]) < 40 ? [o[0], o[1], p[2] + (o[2] - p[2]) * f, p[3] + (o[3] - p[3]) * f, o[4], Math.hypot(p[2] - o[2], p[3] - o[3]) > .05] : o })
+}
+// ---- alt mode, like the Alt key in the game: recipes, contents, filters and modules ----
+let extras = true      // the server can switch this off with EXTRAS=off
+let altOn = localStorage.alt === '1'; const alts = new Map(), ab = $('#alt')
+function setAlt(v) { altOn = v; localStorage.alt = v ? '1' : '0'; ab.setAttribute('aria-pressed', v) }
+ab.onclick = () => setAlt(!altOn); setAlt(altOn)
+addEventListener('keydown', e => { if (e.key === 'Alt') { e.preventDefault(); if (!e.repeat && extras) setAlt(!altOn) } })
+function overlay(l, bx, by, X0, Y0, X1, Y1) {
+  const icon = (n, x, y, z) => { const s = S.items[n]; if (!s) return; l.add(x - z / 2 - .06, y - z / 2 - .06, z + .12, z + .12, 0, 0, 0, 0, .05, .05, .06, .55, -1); l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, 1, 1, 1, 1, s[0] + ITEMS) }
+  for (const [k, es] of alts) {
+    const [cx, cy] = es.at; if (cx * 16 > X1 + 2 || cx * 16 + 16 < X0 - 2 || cy * 16 > Y1 + 2 || cy * 16 + 16 < Y0 - 2) continue
+    for (const [x, y, kind, ...n] of es) {
+      const X = x - bx, Y = y - by
+      if (kind === 0) icon(n[0], X, Y - .1, 1.3)
+      else if (kind === 3) n.forEach((q, i) => icon(q, X + (i - (n.length - 1) / 2) * .62, Y + 1, .5))
+      else { const c = n.length > 1 ? 2 : 1, z = c > 1 ? .42 : .62; n.forEach((q, i) => icon(q, X + (c > 1 ? (i % 2 - .5) * .5 : 0), Y + (n.length > 2 ? ((i >> 1) - .5) * .5 : 0), z)) }
+    }
+  }
 }
 const css = c => `rgb(${c.map(v => Math.round(v * 255))})`, tags = new Map(), chips = new Map()
 function setFollow(id) { follow = id; for (const [i, b] of chips) b.classList.toggle('on', i === id); if (id !== null) { cam.vx = cam.vy = 0; if (cam.tz < 14) { cam.tz = 28; cam.ax = cam.ay = 0 } } }
@@ -414,10 +433,9 @@ function frame(now) {
     stats.wait = wait
     for (let cy = y0 - M; cy <= y1 + M; cy++) for (let cx = x0 - M; cx <= x1 + M; cx++) if (cy < y0 || cy > y1 || cx < x0 || cx > x1) { const c = want(cx, cy, 20); if (c) prepare(c, until) }
     stats.chunks = vis.length
-    const pass = k => layer(vis, k, sx, sy), moving = cam.z >= 12
+    const pass = k => layer(vis, k, sx, sy)
     for (const c of vis) draw(c.ground, sx(c.cx * 32), sy(c.cy * 32))
-    const bx = Math.floor(cam.x), by = Math.floor(cam.y), tick = performance.now() * .06
-    if (moving) for (const c of vis) for (const [s, r, x, y] of c.belts) { const n = s.fr ??= Object.keys(s.v).filter(k => k.startsWith('0.')).length, p = get(s, `${r}.${Math.floor(tick * (s.sp ?? .03125) * 32) % n}`); if (p?.b) put(dl[0], p.b, x + c.cx * 32 - bx, y + c.cy * 32 - by) }
+    const bx = Math.floor(cam.x), by = Math.floor(cam.y)
     for (const v of [...st.trains, ...st.cars]) {
       if (v.s !== surf) continue; const s = S.ents[v.n]; if (!s) continue; const n = Object.keys(s.v).length, p = get(s, Math.round((v.o ?? 0) * n) % n) ?? get(s, 0); if (!p) continue
       if (p.s) put(dl[1], p.s, v.x - bx, v.y - by, .5); if (p.b) put(dl[1], p.b, v.x - bx, v.y - by); const vc = v.c ?? owners.get(0) ?? s.c; if (p.m && vc) put(dl[1], p.m, v.x - bx, v.y - by, .8, vc)
@@ -436,8 +454,9 @@ function frame(now) {
       if (q.s !== surf || q.v || !man) continue; const d = (q.d >> 1) & 7, p = get(man, q.move ? `r${d}.${Math.floor(now / 45) % 11}` : `i${d}`); if (!p) continue
       if (p.s) put(dl[1], p.s, q.x - bx, q.y - by, .5); if (p.b) put(dl[1], p.b, q.x - bx, q.y - by); if (p.m) put(dl[1], p.m, q.x - bx, q.y - by, 1, q.c)
     }
+    if (altOn && extras && cam.z >= 10) overlay(dl[2], bx, by, X0, Y0, X1, Y1)
     dyn.forEach((m, i) => upload(m, dl[i], gl.STREAM_DRAW))
-    pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); if (moving) draw(dyn[0], sx(bx), sy(by)); else pass(L.belt); pass(L.flat); pass(L.shadow); pass(L.obj); draw(dyn[1], sx(bx), sy(by)); pass(L.top); pass(L.up); draw(dyn[2], sx(bx), sy(by))
+    pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); pass(L.belt); pass(L.flat); pass(L.shadow); pass(L.obj); draw(dyn[1], sx(bx), sy(by)); pass(L.top); pass(L.up); draw(dyn[2], sx(bx), sy(by))
     cables(vis, W, H, Z, sx, sy)
   } else {
     const bx = Math.floor(cam.x), by = Math.floor(cam.y), k = Math.max(3, 5 / cam.z)
@@ -448,7 +467,7 @@ function frame(now) {
   fill(close)
   labels()
   people(st.players)
-  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3)].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
+  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altOn && extras && cam.z >= 10].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }
 setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}/${cam.y.toFixed(1)}/${cam.z.toFixed(3)}`)
   for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : KEEP > 900 && k.endsWith('h.webp') ? Infinity : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
@@ -457,10 +476,10 @@ setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}
 let sock, worlds = []
 function tell(list) {   // the area is only sent when close enough to see enemies and robots
   const w = innerWidth / 2 / cam.z, h = innerHeight / 2 / cam.z, f = v => Math.floor(v / 32)
-  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, list}))
+  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altOn && extras && cam.z >= 10, list}))
 }
 const title = s => s.platform ? s.platform + (s.at ? ' · ' + s.at[0].toUpperCase() + s.at.slice(1) : '') : (s.name[0].toUpperCase() + s.name.slice(1)).replace(/[-_]/g, ' ')
-function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
+function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
 function bar() { if (nums) board(); $('#worlds').replaceChildren(...(worlds.length > 1 ? worlds : []).map(s => { const b = document.createElement('button'); b.textContent = title(s); b.className = s.i === surf ? 'on' : ''; b.onclick = () => { setFollow(null); go(s.i) }; return b })) }
 function seen(x, y, v) {
   const at = K(x, y); if (index.get(at) === v) return; index.set(at, v)
@@ -477,6 +496,8 @@ function connect() {
     const m = JSON.parse(e.data)
     if (m.type === 'state') { const n = performance.now(); if (snaps.length) { gap += (Math.min(1000, n - snaps.at(-1).at) - gap) * .1; DELAY = Math.max(350, gap * 1.8) } snaps.push({at: n, tick: m.tick, players: arr(m.players), trains: arr(m.trains), cars: arr(m.cars)}); if (snaps.length > 12) snaps.splice(0, snaps.length - 12) }
     else if (m.type === 'live') { if (m.s === surf) { herd.push({at: performance.now(), g: arr(m.g), m: new Map(arr(m.m).map((o, i) => [o[0] || 'x' + i, o]))}); if (herd.length > 8) herd.shift() } }
+    else if (m.type === 'extras') { extras = m.v; document.body.classList.toggle('plain', !m.v); if (!m.v) alts.clear() }
+    else if (m.type === 'alt') { if (m.s === surf) for (const [x, y, l] of m.c) { l.at = [x, y]; alts.set(K(x, y), l) } }
     else if (m.type === 'labels') {
       signs = arr(m.tags).map(t => [t[0], t[1], t[2], String(t[3]).replace(/\[(?:item|entity|fluid|virtual-signal|technology|recipe|planet|quality|tile|img|space-location|color|\/color|font|\/font)[^\]]*\]/g, '').trim(), t[4]]).filter(t => t[3])
       const was = [...owners].join(); owners.clear(); for (const c of arr(m.colors)) owners.set(c[0], c.slice(1)); if ([...owners].join() !== was) { for (const c of chunks.values()) if (c.g && c.tint) c.rev = -2; for (const a of areas.values()) a.v = 0 }

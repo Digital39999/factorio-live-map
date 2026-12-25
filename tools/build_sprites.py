@@ -292,6 +292,34 @@ def color(c):
     c = [num(c.get(k), 0) for k in 'rgb'] if isinstance(c, dict) else c[:3]
     return [int(x if max(c) > 1 else x * 255) for x in c]
 
+def icon(p):      # 64 x 64, from one picture or several on top of each other
+    out = Image.new('RGBA', (64, 64))
+    for l in p.get('icons') or [p]:
+        im = load(l.get('icon') or p.get('icon') or '')
+        if im is None: continue
+        n = int(num(l.get('icon_size'), num(p.get('icon_size'), 64))); w = max(1, round(n * num(l.get('scale'), 32 / n) * 2)); im = im.crop((0, 0, n, n)).resize((w, w), Image.LANCZOS)
+        c = l.get('tint')
+        if c:
+            c = [num(c.get(k), 0 if k != 'a' else 1) for k in 'rgba'] if isinstance(c, dict) else (list(c) + [1])[:4]
+            if max(c) > 1: c = [v / 255 for v in c]
+            im = Image.merge('RGBA', [b.point(lambda v, q=q: int(v * min(q, 1))) for b, q in zip(im.split(), c)])
+        sx, sy = xy(l.get('shift')); at = Image.new('RGBA', (64, 64)); at.paste(im, (round(32 + sx * 2 - w / 2), round(32 + sy * 2 - w / 2))); out.alpha_composite(at)
+    return out
+def items(d, out):      # items, plus "r:" recipes and "f:" fluids for alt mode
+    at, got = Atlas(out, 'i'), {}
+    for t, ps in d.items():
+        for n, p in ps.items():
+            if isinstance(p, dict) and 'stack_size' in p and (p.get('icon') or p.get('icons')):
+                try: got[n] = [*at.add(icon(p))]
+                except Exception as e: print('no icon for', n, e)
+    for n, p in d.get('fluid', {}).items(): got['f:' + n] = [*at.add(icon(p))]
+    for n, p in d.get('recipe', {}).items():
+        if p.get('icon') or p.get('icons'): got['r:' + n] = [*at.add(icon(p))]; continue
+        rs = [q for q in p.get('results') or [] if isinstance(q, dict)]; m = p.get('main_product') or (rs[0].get('name') if rs else n)
+        k = got.get(m) or got.get(f'f:{m}') or got.get(n)
+        if k: got['r:' + n] = k
+    at.flush(); return got
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     for a in ('game', 'mods', 'dump'): ap.add_argument('--' + a, required=True)
@@ -324,8 +352,9 @@ def main():
             for k, parts in out.items():
                 e['v'][k] = parts if isinstance(parts, str) else {a: [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(q, 3) for q in b[:4]]] for a, b in parts.items()}
         at.flush()
+    setup(o.game, o.mods); its = items(d, o.out)
     for f in SAVES: f.result()
     alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
-    json.dump({'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
+    json.dump({'items': its, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
     print(f'{len(ents)} things, {len(tiles)} ground types, {time.time() - t0:.0f} s')
 if __name__ == '__main__': main()

@@ -42,6 +42,7 @@ services:
       RCON_HOST: factorio
       RCON_PORT: "27015"
       RCON_PASSWORD_FILE: /factorio-config/rconpw
+      EXTRAS: "on"            # "off" disables alt mode
 
   # Runs only when asked: docker compose run --rm patch
   patch:
