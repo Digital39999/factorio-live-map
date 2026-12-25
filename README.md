@@ -18,7 +18,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Players** | In their own colour, with their name. Click one to follow. |
 | **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
-| **Alt mode** | Recipes, chest contents, filters and modules, like in the game. Press Alt. |
+| **Alt mode** | Recipes, chest contents, filters and modules, like in the game. Press Alt while zoomed in. |
 | **Names** | Map tags and train stations. |
 | **Numbers** | Play time, research, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
 
@@ -90,5 +90,9 @@ More in [docs/technical.md](docs/technical.md).
 - **There is no login.** Anyone who can open the page sees the map. Keep it in your own network, use Tailscale, or put a proxy with a password in front.
 - **The graphics belong to Wube Software.** They are made from your own copy, stay in `cache/`, and are never part of this repository. Don't share that folder.
 - **Moving:** drag, scroll, pinch, `WASD` or arrows, `+` and `-`. The address in the browser always points to what you are looking at, so you can send it to a friend.
+
+## License
+
+[GPL-3.0](LICENSE). It covers the code. The game's graphics, also where they appear in the pictures above, belong to Wube Software.
 
 This is a fan project, not made or supported by Wube Software.

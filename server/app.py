@@ -1,5 +1,5 @@
 """Live map server: asks Factorio what changed over RCON and pushes it to browsers.  Run: python server/app.py"""
-import asyncio, heapq, gzip, io, json, os, re, sqlite3, sys, time
+import asyncio, glob, heapq, gzip, io, json, os, re, sqlite3, sys, time
 import numpy as np
 import psutil
 from aiohttp import web, WSMsgType
@@ -149,8 +149,8 @@ class World:
             for ws, c in s.clients.items():
                 if not c.get(flag) or not c.get('v'): continue
                 x0, y0, x1, y1 = c['v']
-                for y in range(y0 * 2, min(y1, y0 + 11) * 2 + 2):
-                    for x in range(x0 * 2, min(x1, x0 + 11) * 2 + 2):
+                for y in range(y0 * 2, min(y1, y0 + 20) * 2 + 2):
+                    for x in range(x0 * 2, min(x1, x0 + 20) * 2 + 2):
                         k = (c['s'], x, y)
                         if k in known and (now - last.get(k, 0) > gap or (k, ws) not in s.told): want.setdefault(k, []).append(ws)
             if not want or not s.online: await asyncio.sleep(.1); continue
@@ -298,18 +298,25 @@ async def region(rq):
     b = rq.app[W].region(*[int(rq.match_info[k]) for k in 'sxy'])
     if not b: raise web.HTTPNotFound()
     return web.Response(body=b, content_type='image/png', headers={'Cache-Control': 'max-age=86400'})
-async def index(rq): return web.FileResponse(ROOT + '/web/index.html', headers={'Cache-Control': 'no-cache'})
+def stamp(folder): return format(max((os.stat(f).st_mtime_ns for f in glob.glob(f'{ROOT}/{folder}/*')), default=0) // 10**6, 'x')
+async def index(rq):     # the addresses change with the files, because some proxies keep them for hours whatever they are told
+    page = open(ROOT + '/web/index.html', encoding='utf8').read().replace('{web}', stamp('web')).replace('{sprites}', stamp('cache/sprites'))
+    return web.Response(text=page, content_type='text/html', headers={'Cache-Control': 'no-cache'})
+async def sprite(rq):
+    f = f"{ROOT}/cache/sprites/{rq.match_info['f']}"
+    if not os.path.isfile(f): raise web.HTTPNotFound()
+    return web.FileResponse(f)
 async def life(app):
     w = app[W]; ts = [asyncio.create_task(f()) for f in (w.poll, w.positions, w.alt, w.crawl, w.labels, w.moving, w.stats)]; yield
     for t in ts: t.cancel()
 @web.middleware
 async def fresh(rq, handler):
     r = await handler(rq)
-    if rq.path.startswith(('/web/', '/sprites/')): r.headers['Cache-Control'] = 'no-cache'
+    if rq.path.startswith(('/web/', '/sprites/')): r.headers['Cache-Control'] = 'max-age=604800' if rq.path[1] == 's' and r.status in (200, 206) else 'no-cache'
     return r
 async def make():
     app = web.Application(middlewares=[fresh]); app[W] = World(); app[PACKS] = asyncio.Semaphore(2); app.cleanup_ctx.append(life)
     app.add_routes([web.get('/', index), web.get('/ws', ws), web.get(r'/chunk/{s:\d+}/{x:-?\d+}/{y:-?\d+}', chunk), web.get(r'/area/{s:\d+}/{x:-?\d+}/{y:-?\d+}', area), web.get(r'/region/{s:\d+}/{x:-?\d+}/{y:-?\d+}', region),
-                    web.static('/web', ROOT + '/web'), web.static('/sprites', ROOT + '/cache/sprites')])
+                    web.static('/web', ROOT + '/web'), web.get(r'/sprites/{v:[0-9a-f]+}/{f:[a-z0-9]+\.(?:webp|json)}', sprite)])
     return app
 if __name__ == '__main__': web.run_app(make(), host=CFG['web_host'], port=CFG['web_port'])

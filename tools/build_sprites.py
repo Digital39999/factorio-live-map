@@ -125,6 +125,15 @@ SKIP = {'corpse', 'rail-remnants', 'segment', 'segmented-unit', 'cargo-pod', 'it
         'deconstructible-tile-proxy', 'tile-ghost', 'rocket-silo-rocket', 'rocket-silo-rocket-shadow', 'temporary-container', 'fish-corpse', 'spider-leg', 'asteroid', 'fish', 'spider-unit'}
 NV = 8
 
+def half(ls, side):
+    """Only the half of each picture on that side (0 north, 1 east, 2 south, 3 west), and a little over the middle."""
+    out = []
+    for l in ls:
+        l, a = dict(l), 'xy'[side % 2 == 0]; size = 'wh'[side % 2 == 0]; keep = round(l[size] * .58); cut = l[size] - keep
+        if side in (1, 2): l[a] += cut
+        l['s' + a] += (cut if side in (1, 2) else -cut) / 2 * l['k'] / 32; l[size] = keep; out.append(l)
+    return out
+
 def variants(t, p):
     """key -> list of layers. Keys are what web/map.js looks up."""
     v = {}
@@ -135,7 +144,10 @@ def variants(t, p):
             for f in range(int(num(belt.get('frame_count'), 1))): v[f'{r}.{f}'] = row(r, f)
     elif t in ('underground-belt', 'loader', 'loader-1x1', 'linked-belt'):
         for d in range(4):
-            v[f'0.{d}'] = row(ROWS[d]) + layers(find(p, 'structure.direction_in'), d); v[f'1.{d}'] = row(ROWS[d]) + layers(find(p, 'structure.direction_out'), d)
+            # exits are stored facing backwards; under a hood the belt shows on the open half only
+            for k, side, name, turn in ((0, d + 2, 'in', 0), (1, d, 'out', 2)):
+                under = row(ROWS[d]); under = half(under, side % 4) if t == 'underground-belt' else under
+                v[f'{k}.{d}'] = under + layers(find(p, 'structure.direction_' + name), (d + turn) % 4)
     elif t in ('pipe', 'infinity-pipe'):
         for m in range(16): v[str(m)] = layers(find(p, 'pictures.' + PIPES[m]))
     elif t == 'heat-pipe':

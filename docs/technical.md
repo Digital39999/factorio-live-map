@@ -58,5 +58,6 @@ Read from the game's own process. 100% is one full processor core, and the game 
 |---|---|
 | “Game server is offline” | Check that the server runs and that the RCON password matches. |
 | An empty map | The script is not in the save. Run the patch step again with the server stopped. |
+| Alt mode shows nothing | Zoom in; the button says so when you are too far out. |
 | A building is missing | It comes from a mod that setup did not see. Run setup with the server's mods. |
 | Old colours or shapes after an update | Run setup again and copy `cache/sprites`. |

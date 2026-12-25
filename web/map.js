@@ -1,6 +1,7 @@
 // Live map renderer: one WebGL2 canvas. Far out it shows map colours, close in the real sprites.
 const $ = q => document.querySelector(q), cv = $('#map'), gl = cv.getContext('webgl2', {alpha: false, antialias: false})
-const S = await (await fetch('/sprites/sprites.json')).json()
+const SPRITES = `/sprites/${document.documentElement.dataset.sprites}/`      // changes with the graphics, so no browser or proxy keeps old ones
+const S = await (await fetch(SPRITES + 'sprites.json')).json()
 const REG = 16, UNITS = 12, mod = (a, n) => ((a % n) + n) % n
 const near = z => z >= 4, hash = (x, y) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0 }
 
@@ -69,7 +70,7 @@ function texture(url, mip) {
   t.used = performance.now(); return t
 }
 const ITEMS = S.tilePages + S.pages
-const pageUrl = p => p >= ITEMS ? `/sprites/i${p - ITEMS}.webp` : p < S.tilePages ? `/sprites/t${p}.webp` : `/sprites/e${p - S.tilePages}.webp`
+const pageUrl = p => p >= ITEMS ? `${SPRITES}i${p - ITEMS}.webp` : p < S.tilePages ? `${SPRITES}t${p}.webp` : `${SPRITES}e${p - S.tilePages}.webp`
 
 class List {   // grows a flat instance array
   constructor(n = 256) { this.a = new Float32Array(n * STRIDE); this.n = 0; this.p = [] }
@@ -107,8 +108,8 @@ function keyOf(t, d, x, X, Y, v) {
   const q = (d >> 2) & 3
   switch (t) {
     case 'transport-belt': return x ? CURVE[`${(q + (x === 1 ? 3 : 1)) & 3}>${q}`] : STRAIGHT[q]
-    case 'underground-belt': return `${x}.${q}`
-    case 'loader': case 'loader-1x1': return `${x}.${x ? q : (q + 2) & 3}`
+    case 'underground-belt': case 'loader': case 'loader-1x1': return `${x}.${q}`
+    case 'linked-belt': return `0.${q}`
     case 'pipe': case 'infinity-pipe': case 'heat-pipe': return x
     case 'wall': return x & 14
     case 'cliff': return x
@@ -264,14 +265,20 @@ let extras = true      // the server can switch this off with EXTRAS=off
 let altOn = localStorage.alt === '1'; const alts = new Map(), ab = $('#alt')
 function setAlt(v) { altOn = v; localStorage.alt = v ? '1' : '0'; ab.setAttribute('aria-pressed', v) }
 ab.onclick = () => setAlt(!altOn); setAlt(altOn)
-addEventListener('keydown', e => { if (e.key === 'Alt') { e.preventDefault(); if (!e.repeat && extras) setAlt(!altOn) } })
+// Alt alone switches it. Alt+Tab and other shortcuts do not, so it counts when the key is let go
+let alone = false
+addEventListener('keydown', e => { if (e.key !== 'Alt') alone = false; else { e.preventDefault(); if (!e.repeat) alone = true } })
+addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); if (alone && extras) setAlt(!altOn); alone = false } })
+addEventListener('blur', () => alone = false); addEventListener('pointerdown', () => alone = false)
+const ALTZ = 6, altSeen = () => altOn && extras && cam.z >= ALTZ      // further out the icons would be specks
 function overlay(l, bx, by, X0, Y0, X1, Y1) {
   const icon = (n, x, y, z) => { const s = S.items[n]; if (!s) return; l.add(x - z / 2 - .06, y - z / 2 - .06, z + .12, z + .12, 0, 0, 0, 0, .05, .05, .06, .55, -1); l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, 1, 1, 1, 1, s[0] + ITEMS) }
+  const big = 1.3 * Math.min(1.6, Math.max(1, 12 / cam.z))      // a little larger from far away
   for (const [k, es] of alts) {
     const [cx, cy] = es.at; if (cx * 16 > X1 + 2 || cx * 16 + 16 < X0 - 2 || cy * 16 > Y1 + 2 || cy * 16 + 16 < Y0 - 2) continue
     for (const [x, y, kind, ...n] of es) {
       const X = x - bx, Y = y - by
-      if (kind === 0) icon(n[0], X, Y - .1, 1.3)
+      if (kind === 0) icon(n[0], X, Y - .1, big)
       else if (kind === 3) n.forEach((q, i) => icon(q, X + (i - (n.length - 1) / 2) * .62, Y + 1, .5))
       else { const c = n.length > 1 ? 2 : 1, z = c > 1 ? .42 : .62; n.forEach((q, i) => icon(q, X + (c > 1 ? (i % 2 - .5) * .5 : 0), Y + (n.length > 2 ? ((i >> 1) - .5) * .5 : 0), z)) }
     }
@@ -454,7 +461,7 @@ function frame(now) {
       if (q.s !== surf || q.v || !man) continue; const d = (q.d >> 1) & 7, p = get(man, q.move ? `r${d}.${Math.floor(now / 45) % 11}` : `i${d}`); if (!p) continue
       if (p.s) put(dl[1], p.s, q.x - bx, q.y - by, .5); if (p.b) put(dl[1], p.b, q.x - bx, q.y - by); if (p.m) put(dl[1], p.m, q.x - bx, q.y - by, 1, q.c)
     }
-    if (altOn && extras && cam.z >= 10) overlay(dl[2], bx, by, X0, Y0, X1, Y1)
+    if (altSeen()) overlay(dl[2], bx, by, X0, Y0, X1, Y1)
     dyn.forEach((m, i) => upload(m, dl[i], gl.STREAM_DRAW))
     pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); pass(L.belt); pass(L.flat); pass(L.shadow); pass(L.obj); draw(dyn[1], sx(bx), sy(by)); pass(L.top); pass(L.up); draw(dyn[2], sx(bx), sy(by))
     cables(vis, W, H, Z, sx, sy)
@@ -466,8 +473,9 @@ function frame(now) {
   if (chunks.size > KEEP) for (const [k, c] of chunks) if (now - c.used > 5000 && !c.busy) { drop(c); chunks.delete(k) }
   fill(close)
   labels()
+  ab.classList.toggle('far', altOn && cam.z < ALTZ)
   people(st.players)
-  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altOn && extras && cam.z >= 10].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
+  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altSeen()].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }
 setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}/${cam.y.toFixed(1)}/${cam.z.toFixed(3)}`)
   for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : KEEP > 900 && k.endsWith('h.webp') ? Infinity : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
@@ -476,7 +484,7 @@ setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}
 let sock, worlds = []
 function tell(list) {   // the area is only sent when close enough to see enemies and robots
   const w = innerWidth / 2 / cam.z, h = innerHeight / 2 / cam.z, f = v => Math.floor(v / 32)
-  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altOn && extras && cam.z >= 10, list}))
+  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altSeen(), list}))
 }
 const title = s => s.platform ? s.platform + (s.at ? ' · ' + s.at[0].toUpperCase() + s.at.slice(1) : '') : (s.name[0].toUpperCase() + s.name.slice(1)).replace(/[-_]/g, ' ')
 function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
