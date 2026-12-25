@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 250" font-family="system-ui,Segoe UI,sans-serif" role="img" aria-label="Your game makes the graphics once. The Factorio server tells the map what changed. The map shows it in every browser.">
+<rect width="960" height="250" rx="18" fill="#111317"/>
+<g fill="#1b1e24" stroke="#30343d"><rect x="30" y="60" width="240" height="130" rx="14"/><rect x="360" y="60" width="240" height="130" rx="14"/><rect x="690" y="60" width="240" height="130" rx="14"/></g>
+<g fill="#f2a33a"><rect x="50" y="80" width="26" height="4" rx="2"/><rect x="380" y="80" width="26" height="4" rx="2"/><rect x="710" y="80" width="26" height="4" rx="2"/></g>
+<g fill="#eceef1" font-size="19" font-weight="650"><text x="50" y="113">Factorio server</text><text x="380" y="113">Live map</text><text x="710" y="113">Any browser</text></g>
+<g fill="#a2a7b1" font-size="14.5"><text x="50" y="140">A small script in the save</text><text x="50" y="161">reports what changed</text><text x="380" y="140">Remembers explored land,</text><text x="380" y="161">sends only the changes</text><text x="710" y="140">Draws it with the graphics</text><text x="710" y="161">of your own game</text></g>
+<g stroke="#f2a33a" stroke-width="2.5" fill="none"><path d="M276 125h74m-9-7 9 7-9 7"/><path d="M606 125h74m-9-7 9 7-9 7"/></g>
+<g fill="#a2a7b1" font-size="13" text-anchor="middle"><text x="313" y="110">RCON</text><text x="643" y="110">live</text><text x="480" y="222">Graphics are prepared once, on a computer that has the game, and never leave your own machines.</text></g>
+</svg>

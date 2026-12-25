@@ -1,0 +1,6 @@
+runtime/
+data/
+cache/
+config.json
+.env
+__pycache__/

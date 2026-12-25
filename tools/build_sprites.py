@@ -1,0 +1,331 @@
+"""Builds the sprite cache from YOUR installed game and mods. The output stays in cache/ (git-ignored, never share it).
+Usage: python tools/build_sprites.py --game S:/Factorio --mods path/to/mods --dump path/to/data-raw-dump.json"""
+import argparse, functools, glob, io, json, math, os, sys, time, zipfile
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from PIL import Image, ImageChops
+PPT, PAGE, PAD = 64, 2048, 8
+DN = ['north', 'east', 'south', 'west']
+ORANGE = (222, 128, 33)
+GAME = MODS = None
+
+def setup(game, mods):
+    global GAME, MODS
+    GAME, MODS = game, {}
+    for z in glob.glob(os.path.join(mods, '*.zip')):
+        MODS[os.path.basename(z)[:-4].rpartition('_')[0]] = z
+@functools.lru_cache(8)
+def modzip(path):
+    z = zipfile.ZipFile(path); return z, z.namelist()[0].split('/')[0]
+@functools.lru_cache(40)
+def load(path):
+    mod, _, rest = path[2:].partition('__/')
+    p = os.path.join(GAME, 'data', mod, rest)
+    try:
+        if os.path.exists(p): return Image.open(p).convert('RGBA')
+        z, root = modzip(MODS[mod]); return Image.open(io.BytesIO(z.read(f'{root}/{rest}'))).convert('RGBA')
+    except Exception: return None
+
+def find(o, path):
+    for k in path.split('.'):
+        if isinstance(o, list): o = o[int(k)] if k.isdigit() and int(k) < len(o) else None
+        elif isinstance(o, dict): o = o.get(k)
+        else: return None
+    return o
+def num(v, d=0): return v if isinstance(v, (int, float)) else d
+def xy(v):
+    if isinstance(v, dict): return num(v.get('x')), num(v.get('y'))
+    return (num(v[0]), num(v[1])) if isinstance(v, list) and len(v) > 1 else (0, 0)
+def grouped(a): return bool(a) and all(isinstance(g, dict) and 'render_layer' in g for g in a)
+
+def layers(n, d=0, frame=None, turn=None, sheet=False):
+    """Flattens any graphics definition into single pictures. d: 0-3, frame: fixed frame, turn: 0..1 for rotated sprites."""
+    if isinstance(n, list):
+        if grouped(n): return [l for g in n for l in layers(g, d, frame, turn, sheet)]
+        return layers(n[0], d, frame, turn, sheet) if n else []
+    if not isinstance(n, dict): return []
+    if 'layers' in n: return [l for g in n['layers'] for l in layers(g, d, frame, turn, sheet)]
+    if any(k in n for k in DN): return layers(n.get(DN[d]) or n.get('north'), d, frame, turn)
+    if 'sheet' in n: return layers(n['sheet'], d, d if frame is None else frame, turn, True)
+    if 'sheets' in n: return [l for g in n['sheets'] for l in layers(g, d, d if frame is None else frame, turn, True)]
+    files = [n['filename']] if 'filename' in n else n.get('filenames')
+    if not files and n.get('stripes'): files = [n['stripes'][0]['filename']]
+    if not files:
+        for k in ('structure', 'picture', 'animation', 'sprite'):
+            if n.get(k): return layers(n[k], d, frame, turn, sheet)
+        return []
+    if n.get('draw_as_light') or n.get('draw_as_glow') and n.get('blend_mode') or n.get('blend_mode') in ('additive', 'additive-soft'): return []
+    s = n.get('size')
+    w, h = (s if isinstance(s, list) else (s, s)) if s else (n.get('width', 0), n.get('height', 0))
+    if not w or not h: return []
+    x, y = xy(n.get('position')); x, y = num(n.get('x'), x), num(n.get('y'), y)
+    fc, dc = int(num(n.get('frame_count'), 1)), int(num(n.get('direction_count'), 1))
+    i = frame
+    if turn is not None and dc > 1: i = round(turn * dc * (2 if n.get('back_equals_front') else 1)) % dc * fc + (frame or 0) % fc
+    elif i is None: i = d * dc // 4 * fc if dc >= 4 else 0
+    elif dc == 1 and fc == 1 and not sheet and not n.get('variation_count'): i = 0
+    total = fc * dc if fc * dc > 1 else int(num(n.get('variation_count'), 1))
+    line = int(num(n.get('line_length'))) or (int(num(n.get('frames'), 4)) if sheet else fc if dc > 1 and fc > 1 else total)
+    line = max(line, 1); row = i // line
+    if len(files) > 1:
+        per = int(num(n.get('lines_per_file'), 1)) or 1
+        f = files[min(row // per, len(files) - 1)]; row %= per
+    else: f = files[0]
+    t = n.get('tint')
+    if t:
+        c = [num(t.get(k), 0 if k != 'a' else 1) for k in 'rgba'] if isinstance(t, dict) else (list(t) + [1])[:4]
+        if max(c) > 1: c = [v / 255 for v in c]
+        t = c
+    sx, sy = xy(n.get('shift'))
+    return [dict(f=f, x=int(x + i % line * w), y=int(y + row * h), w=int(w), h=int(h), k=num(n.get('scale'), 1), sx=sx, sy=sy, t=t,
+                 sh=bool(n.get('draw_as_shadow')), m=bool(n.get('apply_runtime_tint')))]
+
+def compose(ls, ppt=PPT, mask=None):
+    """Draws layers into one trimmed picture. Returns (left, top, image) in tiles, or None."""
+    got = []
+    for l in ls:
+        im = load(l['f'])
+        if im is None or l['x'] + l['w'] > im.width or l['y'] + l['h'] > im.height: continue
+        im = im.crop((l['x'], l['y'], l['x'] + l['w'], l['y'] + l['h']))
+        bb = im.getbbox()
+        if not bb: continue
+        k = l['k'] * ppt / 32
+        W, H = max(1, round(l['w'] * k)), max(1, round(l['h'] * k * l.get('st', 1)))
+        if (W, H) != im.size: im = im.resize((W, H), Image.LANCZOS if W < im.width else Image.BICUBIC)
+        t = l['t'] or (1, 1, 1, 1)
+        if l['m'] and mask is None: t = [c / 255 for c in ORANGE] + [1]
+        if tuple(t) != (1, 1, 1, 1):
+            im = Image.merge('RGBA', [b.point(lambda v, c=c: int(v * min(c, 1))) for b, c in zip(im.split(), t)])
+        if l.get('a'): im = im.rotate(-l['a'], Image.BICUBIC, expand=True)
+        got.append((l['sx'] * ppt - im.width / 2, l['sy'] * ppt - im.height / 2, im))
+    if not got: return None
+    x0, y0 = math.floor(min(g[0] for g in got)), math.floor(min(g[1] for g in got))
+    x1, y1 = math.ceil(max(g[0] + g[2].width for g in got)), math.ceil(max(g[1] + g[2].height for g in got))
+    out = Image.new('RGBA', (x1 - x0, y1 - y0))
+    for x, y, im in got: out.alpha_composite(im, (round(x - x0), round(y - y0)))
+    bb = out.getbbox()
+    if not bb: return None
+    out = out.crop(bb)
+    lim = PAGE - 2 * PAD
+    f = min(1, lim / max(out.size)); w, h = out.size
+    if f < 1: out = out.resize((max(1, int(w * f)), max(1, int(h * f))), Image.LANCZOS)
+    return (x0 + bb[0]) / ppt, (y0 + bb[1]) / ppt, w / ppt, h / ppt, out.size, out.tobytes()
+
+PIPES = ['straight_vertical_single', 'ending_up', 'ending_right', 'corner_up_right', 'ending_down', 'straight_vertical', 'corner_down_right', 't_right',
+         'ending_left', 'corner_up_left', 'straight_horizontal', 't_up', 'corner_down_left', 't_left', 't_down', 'cross']
+HEAT = [{'straight_vertical_single': 'single', 'corner_up_right': 'corner_right_up', 'corner_down_right': 'corner_right_down',
+         'corner_up_left': 'corner_left_up', 'corner_down_left': 'corner_left_down'}.get(s, s) for s in PIPES]
+WALLS = {0: 'single', 2: 'ending_right', 4: 'straight_vertical', 6: 'corner_right_down', 8: 'ending_left', 10: 'straight_horizontal', 12: 'corner_left_down', 14: 't_up'}
+R8 = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest']
+ROWS = [2, 0, 3, 1]
+MAIN = ['graphics_set.animation', 'graphics_set.animations', 'graphics_set.north_graphics_set.animation', 'robot_door.animation', 'graphics_set.idle_animation', 'graphics_set.structure', 'graphics_set.picture', 'chargable_graphics.picture', 'structure', 'pictures', 'picture',
+        'picture_off', 'off_animation', 'animations', 'animation', 'sprites', 'sprite', 'base', 'picture_safe', 'power_on_animation', 'graphics_set.base_picture', 'idle', 'run_animation']
+UNDER = ['integration_patch', 'graphics_set.integration_patch', 'lower_layer_picture', 'base_picture', 'integration']
+ROLL = {'locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon', 'infinity-cargo-wagon'}
+SKIP = {'corpse', 'rail-remnants', 'segment', 'segmented-unit', 'cargo-pod', 'item-entity', 'capture-robot', 'armor', 'item-request-proxy',
+        'deconstructible-tile-proxy', 'tile-ghost', 'rocket-silo-rocket', 'rocket-silo-rocket-shadow', 'temporary-container', 'fish-corpse', 'spider-leg', 'asteroid', 'fish', 'spider-unit'}
+NV = 8
+
+def variants(t, p):
+    """key -> list of layers. Keys are what web/map.js looks up."""
+    v = {}
+    belt = find(p, 'belt_animation_set.animation_set')
+    def row(r, f=0): return layers(belt, frame=r * int(num(belt.get('frame_count'), 1)) + f) if belt else []
+    if t == 'transport-belt':
+        for r in range(12):
+            for f in range(int(num(belt.get('frame_count'), 1))): v[f'{r}.{f}'] = row(r, f)
+    elif t in ('underground-belt', 'loader', 'loader-1x1', 'linked-belt'):
+        for d in range(4):
+            v[f'0.{d}'] = row(ROWS[d]) + layers(find(p, 'structure.direction_in'), d); v[f'1.{d}'] = row(ROWS[d]) + layers(find(p, 'structure.direction_out'), d)
+    elif t in ('pipe', 'infinity-pipe'):
+        for m in range(16): v[str(m)] = layers(find(p, 'pictures.' + PIPES[m]))
+    elif t == 'heat-pipe':
+        for m in range(16): v[str(m)] = layers(find(p, 'connection_sprites.' + HEAT[m]))
+    elif t == 'wall':
+        for m, s in WALLS.items(): v[str(m)] = layers(find(p, 'pictures.' + s), frame=0)
+    elif t == 'gate':
+        for d in range(4): v[str(d)] = layers(p.get('horizontal_animation' if d % 2 else 'vertical_animation'), frame=0)
+    elif 'rail' in t and t not in ('rail-signal', 'rail-chain-signal', 'rail-support', 'rail-ramp'):
+        for i, n in enumerate(R8):
+            q = find(p, 'pictures.' + n)
+            if not q: continue
+            for part, ks in (('a', ['stone_path_background', 'stone_path']), ('b', ['ties']), ('c', ['backplates', 'metals'])):
+                v[f'{i * 2}{part}'] = [l for k in ks for l in layers(q.get(k), frame=0)]
+    elif t == 'electric-pole':
+        for i in range(4): v[str(i)] = layers(p.get('pictures'), turn=i / 4)
+    elif t == 'train-stop':
+        for d in range(4): v[str(d)] = layers(p.get('animations'), d) + layers(p.get('top_animations'), d)
+    elif t == 'optimized-decorative':
+        a = p.get('pictures'); a = a if isinstance(a, list) else [a]
+        for i, q in enumerate(a[:NV]): v[str(i)] = layers(q, frame=0)
+    elif t == 'rail-ramp':
+        for d in range(4):
+            q = find(p, 'pictures.' + DN[d])
+            v[str(d)] = [l for k in ('stone_path_background', 'ties', 'stone_path', 'backplates', 'metals') for l in layers((q or {}).get(k), frame=0)]
+    elif t == 'rail-support':
+        for d in range(8): v[str(d)] = layers(find(p, 'graphics_set.structure'), turn=d / 16)
+    elif t in ('rail-signal', 'rail-chain-signal'):
+        s = find(p, 'ground_picture_set.structure')
+        for d in range(16): v[str(d)] = layers(s, turn=d / 16)
+    elif t == 'cliff':
+        for o, q in (p.get('orientations') or {}).items():
+            a = q.get('pictures')
+            v[o] = layers(q.get('pictures_lower'), frame=0) + (layers(a[0]) if isinstance(a, list) and a else layers(a, frame=0))
+    elif t == 'inserter':
+        px, py = xy(p.get('pickup_position'))
+        for d in range(4):
+            x, y = px, py
+            for _ in range(d): x, y = -y, x
+            ln, a = math.hypot(x, y), math.degrees(math.atan2(x, -y)); arm = []
+            for l in layers(p.get('hand_base_picture')): arm.append({**l, 'sx': x / 2, 'sy': y / 2, 'a': a, 'st': ln / max(l['h'] * l['k'] / 32, .01)})
+            for l in layers(p.get('hand_open_picture')): arm.append({**l, 'sx': x, 'sy': y, 'a': a})
+            v[str(d)] = layers(p.get('platform_picture'), d); v[f'{d}t'] = arm
+    elif t == 'resource':
+        s = p.get('stages') or {}; q = s.get('sheet') or s
+        b = (q.get('layers') or [q])[0]; st = int(num(b.get('frame_count'), 1)); vc = int(num(b.get('variation_count'), 1))
+        for i in range(st):
+            for j in range(min(vc, NV)): v[f'{i}.{j}'] = layers(q, frame=j * st + i)
+    elif t in ('tree', 'plant') and p.get('variations'):
+        for i, q in enumerate(p['variations'][:NV]):
+            leaf = layers(q.get('leaves'), frame=0); c = (p.get('colors') or [None])[0]
+            if c:       # leaves are coloured in the browser, each tree has its own shade
+                for l in leaf: l['m'] = not l['sh']
+            sh = layers(q.get('shadow'), frame=0)
+            for l in sh: l['sh'] = True      # not marked as a shadow in every plant
+            v[str(i)] = sh + layers(q.get('trunk'), frame=0) + leaf
+    elif t in ('simple-entity', 'simple-entity-with-owner', 'simple-entity-with-force', 'tree', 'plant') and isinstance(p.get('pictures') or p.get('animations'), list) and not grouped(p.get('pictures') or p.get('animations')):
+        for i, q in enumerate((p.get('pictures') or p['animations'])[:64]): v[str(i)] = layers(q)
+    elif t == 'rocket-silo':
+        v['0'] = [l for k in ('shadow_sprite', 'hole_sprite', 'door_back_sprite', 'door_front_sprite', 'base_day_sprite', 'base_front_sprite') for l in layers(p.get(k))]
+    elif t == 'character':
+        a = p['animations'][0]
+        for d in range(8):
+            for f in range(0, 22, 2): v[f'r{d}.{f // 2}'] = layers(a['running'], frame=f, turn=d / 8)
+            v[f'i{d}'] = layers(a['idle'], frame=0, turn=d / 8)
+    elif t in ROLL:
+        for i in range(64): v[str(i)] = layers(find(p, 'pictures.rotated'), turn=i / 64)
+    elif t == 'car':
+        for i in range(32): v[str(i)] = layers(p.get('animation'), frame=0, turn=i / 32) + layers(p.get('turret_animation'), turn=i / 32)
+    elif t == 'unit':
+        for i in range(16):
+            for f in range(4): v[f'{i}.{f}'] = layers(p.get('run_animation'), frame=f * 4, turn=i / 16)
+    elif t == 'spider-vehicle': v['0'] = layers(find(p, 'graphics_set.base_animation')) + layers(find(p, 'graphics_set.animation'), turn=0)
+    elif t in ('ammo-turret', 'electric-turret', 'fluid-turret', 'turret', 'artillery-turret'):
+        b = find(p, 'graphics_set.base_visualisation'); b = [q.get('animation') for q in b] if isinstance(b, list) else [b.get('animation')] if b else [p.get('base_picture'), p.get('integration')]
+        for d in range(4):
+            head = [p.get('folded_animation')] if p.get('folded_animation') else [p.get('cannon_barrel_pictures'), p.get('cannon_base_pictures')]
+            v[str(d)] = [l for q in b for l in layers(q, d)] + [l for q in head for l in layers(q, d, turn=d / 4)]
+    else:
+        main = next((find(p, m) for m in MAIN if layers(find(p, m))), None)
+        for d in range(4):
+            ls = [l for u in UNDER if find(p, u) is not main for l in layers(find(p, u), d)]
+            if t in ('splitter', 'lane-splitter'):
+                for s in ((-.5, .5) if t == 'splitter' else (0,)):
+                    ls += [{**l, 'sx': l['sx'] + (s if d % 2 == 0 else 0), 'sy': l['sy'] + (s if d % 2 else 0)} for l in row(ROWS[d])]
+                ls += layers(p.get('structure_patch'), d)
+            if t == 'fusion-generator': ls += layers(find(p, f'graphics_set.{DN[d]}_graphics_set.animation'))
+            elif t == 'beacon': ls += [l for g in find(p, 'graphics_set.animation_list') or [] if g.get('always_draw') for l in layers(g.get('animation'))]
+            else: ls += layers(main, d)
+            for w in find(p, 'graphics_set.working_visualisations') or []:
+                if isinstance(w, dict) and w.get('always_draw') and w.get('apply_tint') != 'status' and not w.get('draw_as_light'):
+                    ls += layers(w.get(DN[d] + '_animation') or w.get('animation'), d)
+            if t == 'fusion-reactor': ls += [l for g in find(p, 'graphics_set.connections_graphics') or [] for l in layers(g.get('pictures'), frame=0)]
+            if t == 'roboport': ls += layers(p.get('base_patch')) + layers(p.get('door_animation_up')) + layers(p.get('door_animation_down'))
+            v[str(d)] = ls
+        if find(p, 'platform_graphics_set.picture'): v['p'] = layers(find(p, 'platform_graphics_set.picture'))
+    return v
+
+def job(a):
+    t, name, p = a; out, seen = {}, {}
+    ppt = 32 if t in ROLL or t in ('car', 'unit') else PPT
+    try:
+        for k, ls in variants(t, p).items():
+            sig = json.dumps(ls, sort_keys=True)
+            if sig in seen: out[k] = seen[sig]; continue
+            body = [l for l in ls if not l['sh']]; parts = {}
+            if t not in ('unit', 'unit-spawner') and any(l['m'] for l in body):
+                parts['m'] = compose([{**l, 't': None} for l in body if l['m']], ppt, True); body = [l for l in body if not l['m']]
+            parts['b'] = compose(body, ppt); parts['s'] = compose([l for l in ls if l['sh']], ppt // 2)
+            parts = {a: b for a, b in parts.items() if b}
+            if parts: out[k] = parts; seen[sig] = k
+    except Exception as e: return t, name, {}, repr(e)
+    return t, name, out, None
+
+def tilejob(a):
+    name, p = a; va = p.get('variants') or {}; m = va.get('material_background')
+    try:
+        if m:
+            im = load(m['picture']); k = num(m.get('scale'), 1) * 2
+            w, h = max(1, round(im.width * k / 64)), max(1, round(im.height * k / 64)); w, h = min(w, 16), min(h, 16)
+            im = im.crop((0, 0, round(w * 64 / k), round(h * 64 / k))).resize((w * 64, h * 64), Image.LANCZOS); kind = 1
+        else:
+            ms = va.get('main') or []; q = next((x for x in ms if num(x.get('size'), 1) == 1), None)
+            if not q: return name, None
+            im = load(q['picture']); c = round(32 / num(q.get('scale'), 1)); w = min(int(num(q.get('count'), 1)), 8, im.width // c); h = 1; y = int(num(q.get('y')))
+            im = im.crop((0, y, w * c, y + c)).resize((w * 64, 64), Image.LANCZOS); kind = 0
+        im = im.convert('RGBA'); return name, (kind, w, h, im.size, im.tobytes())
+    except Exception: return name, None
+
+SAVER, SAVES = ThreadPoolExecutor(4), []
+def save(im, path):   # full size for close up, half size for everything else
+    im.save(path + '.webp', quality=92, alpha_quality=95, method=2, exact=True)
+    im.convert('RGBa').resize((PAGE // 2, PAGE // 2), Image.BOX).convert('RGBA').save(path + 'h.webp', quality=92, alpha_quality=95, method=2)
+class Atlas:
+    def __init__(s, out, tag): s.out, s.tag, s.n, s.im = out, tag, -1, None; s.new()
+    def new(s): s.flush(); s.n += 1; s.im = Image.new('RGBA', (PAGE, PAGE)); s.x = s.y = s.row = 0
+    def flush(s):
+        if s.im: SAVES.append(SAVER.submit(save, s.im, f'{s.out}/{s.tag}{s.n}'))
+    def add(s, im, wrap=False):
+        W, H = [(n + 2 * PAD + 7) // 8 * 8 for n in im.size]
+        if s.x + W > PAGE: s.x, s.y, s.row = 0, s.y + s.row, 0
+        if s.y + H > PAGE: s.new()
+        x, y = s.x + PAD, s.y + PAD
+        if wrap:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    q = im.crop((im.width - PAD if dx < 0 else 0, im.height - PAD if dy < 0 else 0, PAD if dx > 0 else im.width, PAD if dy > 0 else im.height))
+                    s.im.paste(q, (x + (-PAD if dx < 0 else im.width if dx > 0 else 0), y + (-PAD if dy < 0 else im.height if dy > 0 else 0)))
+        else: s.im.paste(im, (x, y))
+        s.x += W; s.row = max(s.row, H); return s.n, x, y
+
+def color(c):
+    if not c: return None
+    c = [num(c.get(k), 0) for k in 'rgb'] if isinstance(c, dict) else c[:3]
+    return [int(x if max(c) > 1 else x * 255) for x in c]
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    for a in ('game', 'mods', 'dump'): ap.add_argument('--' + a, required=True)
+    ap.add_argument('--out', default='cache/sprites'); o = ap.parse_args(); t0 = time.time()
+    d = json.load(open(o.dump, encoding='utf8')); os.makedirs(o.out, exist_ok=True)
+    for f in glob.glob(o.out + '/*.webp'): os.remove(f)
+    jobs = [(t, n, p) for t, ps in d.items() if t not in SKIP for n, p in ps.items()
+            if isinstance(p, dict) and (t == 'optimized-decorative' or 'collision_box' in p or 'selection_box' in p) and 'stack_size' not in p]
+    uc = d['utility-constants']['default']['chart']; bytype = uc.get('default_friendly_color_by_type', {}); default = color(uc.get('default_friendly_color')) or [0, 96, 145]
+    ents, cols, bad = {}, {}, []
+    for t, n, p in jobs:
+        cols[n] = color(p.get('map_color') or p.get('friendly_map_color') or bytype.get(t) or uc.get('default_color_by_type', {}).get(t)) or (None if t.startswith('simple-entity') else default)
+        if t in ('unit-spawner', 'turret'): cols[n] = color(p.get('enemy_map_color')) or [255, 25, 25]
+    workers = max(2, min(8, (os.cpu_count() or 4) - 2))
+    with ProcessPoolExecutor(workers, initializer=setup, initargs=(o.game, o.mods)) as ex:
+        tiles, at = {}, Atlas(o.out, 't')
+        tr = list(ex.map(tilejob, d['tile'].items(), chunksize=4))
+        for n, r in sorted((x for x in tr if x[1]), key=lambda x: -x[1][3][1]):
+            k, w, h, size, b = r; pg, x, y = at.add(Image.frombytes('RGBA', size, b), True); tiles[n] = [pg, x, y, k, w, h]
+        at.flush(); pages, at = at.n + 1, Atlas(o.out, 'e')
+        for t, n, out, err in ex.map(job, sorted(jobs, key=lambda j: (j[0], j[1])), chunksize=2):
+            if err: bad.append((n, err))
+            if not out: bad.append((n, t)); continue
+            e = ents[n] = {'t': t, 'v': {}}
+            if color(d[t][n].get('color')): e['c'] = [q / 255 for q in color(d[t][n]['color'])]
+            if t in ('tree', 'plant') and d[t][n].get('colors'): e['cs'] = [[round(q / 255, 3) for q in color(c)] for c in d[t][n]['colors']]
+            if t == 'electric-pole': e['wp'] = [xy(c['wire'].get('copper')) for c in d[t][n]['connection_points']]
+            if t == 'optimized-decorative' and d[t][n].get('render_layer') == 'decals': e['flat'] = 1
+            if isinstance(d[t][n].get('speed'), (int, float)): e['sp'] = d[t][n]['speed']
+            for k, parts in out.items():
+                e['v'][k] = parts if isinstance(parts, str) else {a: [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(q, 3) for q in b[:4]]] for a, b in parts.items()}
+        at.flush()
+    for f in SAVES: f.result()
+    alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
+    json.dump({'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
+    print(f'{len(ents)} things, {len(tiles)} ground types, {time.time() - t0:.0f} s')
+if __name__ == '__main__': main()

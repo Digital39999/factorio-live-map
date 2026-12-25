@@ -1,0 +1,53 @@
+# Your Factorio server with the live map next to it.
+services:
+  factorio:
+    entrypoint:
+      - /bin/bash
+      - -c
+      - exec 3>/dev/null; export BASH_XTRACEFD=3; exec /docker-entrypoint.sh
+    image: factoriotools/factorio:stable
+    container_name: factorio
+    restart: unless-stopped
+    stop_grace_period: 120s
+    ports:
+      - "34197:34197/udp"
+    volumes:
+      - ${FACTORIO_DATA:-./data}:/factorio
+    environment:
+      TZ: Europe/Zagreb
+      PUID: "${PUID:-1000}"
+      PGID: "${PGID:-1000}"
+      LOAD_LATEST_SAVE: "true"
+      GENERATE_NEW_SAVE: "false"
+      UPDATE_MODS_ON_START: "true"
+      DLC_SPACE_AGE: "true"
+      RCON_PORT: "27015"
+
+  map:
+    build: .
+    image: factorio-live-map
+    container_name: factorio-map
+    restart: unless-stopped
+    depends_on: [factorio]
+    pid: host                 # only to read how much CPU and memory Factorio uses
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]   # reads the RCON password, writes ./cache
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "${MAP_PORT:-8090}:8090"
+    volumes:
+      - ./cache:/app/cache
+      - ${FACTORIO_DATA:-./data}/config:/factorio-config:ro
+    environment:
+      RCON_HOST: factorio
+      RCON_PORT: "27015"
+      RCON_PASSWORD_FILE: /factorio-config/rconpw
+
+  # Runs only when asked: docker compose run --rm patch
+  patch:
+    build: .
+    image: factorio-live-map
+    profiles: [tools]
+    volumes:
+      - ${FACTORIO_DATA:-./data}/saves:/saves
+    command: python tools/patch_save.py /saves

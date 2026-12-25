@@ -1,0 +1,56 @@
+# How it works inside
+
+| Part | What it does |
+|---|---|
+| [`game/livemap.lua`](../game/livemap.lua) | Script inside the save. Only answers the server console, and only reads. |
+| [`server/app.py`](../server/app.py) | Asks the game what changed, remembers explored chunks, pushes changes to browsers. |
+| [`web/map.js`](../web/map.js) | Draws everything with WebGL 2. No libraries. |
+| [`tools/build_sprites.py`](../tools/build_sprites.py) | Picks the right pictures out of the game and its mods and packs them into sheets. |
+| [`tools/patch_save.py`](../tools/patch_save.py) | Puts the script into a save. |
+
+## What is asked, and how often
+
+| What | How often |
+|---|---|
+| Players, trains, vehicles | about 4 times a second |
+| Enemies, robots, signals | up to 3 times a second, only for the area a browser shows, only where the force has vision |
+| Changed chunks | once a second |
+| Tags and station names | every 2 seconds |
+| Numbers | every 3 seconds |
+
+With no browser open only the changed chunks are asked for. After reading a chunk the map waits at least twice as long as the read took, so the game keeps most of its time.
+
+## Zoom
+
+Close in, every building is its own sprite. Further out, areas of 16 × 16 chunks are drawn once with the same sprites and then shown as one picture. Opening the page starts this for everything discovered on the planet, nearest to the screen first, and the pictures stay loaded. A planet of about 3,000 chunks takes around 10 seconds; map colours show until an area is ready. Sprite sheets load at half size and switch to full size only when you are very close.
+
+## Settings
+
+From the environment, or from `config.json`; the environment wins.
+
+| Environment | `config.json` | Default |
+|---|---|---|
+| `RCON_HOST` | `rcon_host` | `127.0.0.1` |
+| `RCON_PORT` | `rcon_port` | `27015` |
+| `RCON_PASSWORD` or `RCON_PASSWORD_FILE` | `rcon_password` | |
+| `WEB_HOST` | `web_host` | `127.0.0.1` |
+| `WEB_PORT` | `web_port` | `8090` |
+
+For Docker, `.env` takes `FACTORIO_DATA` and `MAP_PORT`.
+
+## Not drawn
+
+Items on belts, working machine animations, spidertron legs, the joints between cargo bays, shadows and railings of elevated rails, and the exact variation of some ground details. The map is always in daylight.
+
+## Factorio's CPU and memory
+
+Read from the game's own process. 100% is one full processor core, and the game does most of its work on one. In Docker the map needs `pid: host` to see that process; remove the line and only those two numbers disappear.
+
+## When something is wrong
+
+| You see | Do |
+|---|---|
+| “Game server is offline” | Check that the server runs and that the RCON password matches. |
+| An empty map | The script is not in the save. Run the patch step again with the server stopped. |
+| A building is missing | It comes from a mod that setup did not see. Run setup with the server's mods. |
+| Old colours or shapes after an update | Run setup again and copy `cache/sprites`. |
