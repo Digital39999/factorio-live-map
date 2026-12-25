@@ -15,13 +15,13 @@
 | Players, trains, vehicles | about 4 times a second |
 | Enemies, robots, signals | up to 3 times a second, only for the area a browser shows, only where the force has vision |
 | Alt mode | every 8 seconds or so, only the part somebody looks at with alt mode on |
-| Changed chunks | once a second, in small pieces while people play |
+| Changed chunks | once a second, in pieces of 8 × 8 tiles while people play |
 | Tags and station names | every 2 seconds |
 | Numbers | every 3 seconds |
 
 ## What it costs the game
 
-Factorio runs every command on the server and on each player's own computer, so a slow one is felt by everybody. Each command therefore reports how long it really took, and the map waits long enough afterwards to stay under 1% of the game's time while people play. Player positions are the only thing that does not wait; they take about 0.03 ms. If the game drops below 54 updates a second, everything else stops until it has recovered. The number of people looking at the map makes no difference to this limit.
+Factorio runs every command on the server and on each player's own computer, so a slow one is felt by everybody. Each command therefore reports how long it really took, and the map waits long enough afterwards to stay under 1% of the game's time while people play. Player positions are the only thing that does not wait; they take about 0.05 ms. If the game drops below 54 updates a second, everything else stops until it has recovered. The number of people looking at the map makes no difference to this limit.
 
 The first time, the map reads everything discovered, whether or not anybody has the page open. That took about a minute for 2,500 chunks on an empty server, and is slower while people play so the game stays smooth. It is remembered in `cache/`, so later starts show everything at once. With no browser open only changed chunks are asked for.
 

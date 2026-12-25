@@ -208,8 +208,12 @@ class World:
                 if not c.get('v') or not s.online: continue
                 x0, y0, x1, y1 = c['v']; x1, y1 = min(x1, x0 + 11), min(y1, y0 + 11)      # never more than the closest views need
                 try:
-                    d = json.loads(await s.ask(f"lm_live {c['s']} {x0} {y0} {x1} {y1}"))
-                    if 'error' not in d: await s.push(ws, json.dumps({**d, 'type': 'live', 's': c['s']}))
+                    d = {'m': [], 'g': []}      # a few chunks at a time, so no single question is ever noticed in the game
+                    for y in range(y0, y1 + 1, 4):
+                        for x in range(x0, x1 + 1, 6):
+                            q = json.loads(await s.ask(f"lm_live {c['s']} {x} {y} {min(x + 5, x1)} {min(y + 3, y1)}"))
+                            for k in d: d[k] += q.get(k) or []
+                    await s.push(ws, json.dumps({**d, 'type': 'live', 's': c['s']}))
                 except asyncio.CancelledError: raise
                 except Exception: pass
             await asyncio.sleep(.35)
@@ -228,7 +232,7 @@ class World:
             only = {k for k in ks if k in s.only}
             for k in ks: s.todo.pop(k); s.only.discard(k)
             try:
-                if s.playing: got = [await s.pieces(ks[0], range(4, 12) if ks[0] in only else range(12))]
+                if s.playing: got = [await s.pieces(ks[0], range(8, 24) if ks[0] in only else range(40))]
                 else: got = (await s.ask('lm_many ' + ';'.join('%d %d %d' % k for k in ks), later=True)).split('\n')[1:]
                 for k, raw in zip(ks, got):
                     if not raw or raw.startswith('{"error"'): continue
@@ -252,11 +256,13 @@ class World:
             if 'e' in what:
                 out['e'] += [[at(e[0]), *e[1:6], e[6] - base if e[6] < 0 else e[6]] for e in d['e'] or []]
                 out['w'] += [at(v) if i % 8 in (2, 6) else v for i, v in enumerate(d['w'] or [])]; out['c'] += d['c'] or []
-        if 0 not in which: add(json.loads(gzip.decompress(s.chunks[k][0])), 't')
+        old = json.loads(gzip.decompress(s.chunks[k][0])) if 0 not in which else None
+        if old: add(old, 't')
         for p in which:
             d = json.loads(await s.ask('lm_part %d %d %d %d' % (*k, p), later=True))
             if 'error' in d or d.get('hidden'): return ''
             add(d, 'ted')
+        if old: add(old, 'd')      # plants under a new building are hidden by it; they are read again when nobody plays
         out['n'] = list(ids); return json.dumps(out, separators=(',', ':'))
 
 PACKS = web.AppKey('packs', asyncio.Semaphore)

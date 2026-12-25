@@ -130,7 +130,8 @@ local function pole_turn(e)
   return math.floor(math.atan2(b, a) / 2 / (math.pi / 4) + 0.5) % 4 * 2
 end
 
--- part: nothing = the whole chunk, 0-3 = eight rows of ground, 4-7 = the buildings of one quarter, 8-11 = its decorations
+-- part: nothing = the whole chunk, 0-7 = four rows of ground, 8-23 = the buildings of one 8 x 8 square, 24-39 = its decorations.
+-- Small on purpose: everybody's game stands still while a command runs
 local function chunk(surface, cx, cy, part)
   local out = {x = cx, y = cy, n = {}, t = {}, e = {}, d = {}, w = {}, c = {}}
   if not game.forces.player.is_chunk_charted(surface, {cx, cy}) then out.hidden = true; return out end
@@ -139,7 +140,7 @@ local function chunk(surface, cx, cy, part)
   local ox, oy, last, run, t = cx * 32, cy * 32, nil, 0, out.t
   local get = surface.get_tile
   local y1, y2 = oy, oy + 31
-  if part then y1 = oy + part * 8; y2 = part < 4 and y1 + 7 or y1 - 1 end
+  if part then y1 = oy + part * 4; y2 = part < 8 and y1 + 3 or y1 - 1 end
   for y = y1, y2 do for x = ox, ox + 31 do
     local n = get(x, y).name
     if n == last then run = run + 1 else
@@ -149,8 +150,8 @@ local function chunk(surface, cx, cy, part)
   end end
   if last then t[#t + 1] = id(last); t[#t + 1] = run end
   local ax, ay, size = ox, oy, 32
-  if part then ax, ay, size = ox + part % 2 * 16, oy + (part % 4 > 1 and 16 or 0), 16 end
-  if not part or part > 3 and part < 8 then for _, e in pairs(surface.find_entities_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
+  if part then ax, ay, size = ox + part % 4 * 8, oy + math.floor(part % 16 / 4) * 8, 8 end
+  if not part or part > 7 and part < 24 then for _, e in pairs(surface.find_entities_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
     local ty, ghost = e.type, false
     if ty == "entity-ghost" then ty, ghost = e.ghost_type, true end
     if not SKIP[ty] then
@@ -169,7 +170,7 @@ local function chunk(surface, cx, cy, part)
       end
     end
   end end
-  if not part or part > 7 then for _, d in pairs(surface.find_decoratives_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
+  if not part or part > 23 then for _, d in pairs(surface.find_decoratives_filtered{area = {{ax, ay}, {ax + size, ay + size}}}) do
     local o, p = out.d, d.position      -- the search also returns the row just past the edge
     if p.x >= ax and p.x < ax + size and p.y >= ay and p.y < ay + size then o[#o + 1] = id(d.decorative.name); o[#o + 1] = p.x; o[#o + 1] = p.y; o[#o + 1] = d.amount end
   end end
@@ -248,16 +249,15 @@ function M.add_commands()
     for cy = tonumber(y1), tonumber(y2) do for cx = tonumber(x1), tonumber(x2) do
       if #out.m < 1500 and f.is_chunk_visible(s, {cx, cy}) then
         local area = {{cx * 32, cy * 32}, {cx * 32 + 32, cy * 32 + 32}}
-        for _, e in pairs(s.find_entities_filtered{area = area, type = {"unit", "spider-unit", "segmented-unit", "segment", "construction-robot", "logistic-robot", "combat-robot"}}) do
-          local p = e.position
-          if p.x >= area[1][1] and p.x < area[2][1] and p.y >= area[1][2] and p.y < area[2][2] then
+        for _, e in pairs(s.find_entities_filtered{area = area, type = {"unit", "spider-unit", "segmented-unit", "segment", "construction-robot", "logistic-robot", "combat-robot", "rail-signal", "rail-chain-signal"}}) do
+          local p, ty = e.position, e.type
+          if ty == "rail-signal" or ty == "rail-chain-signal" then
+            local c, v = 0, ty == "rail-chain-signal" and e.chain_signal_state or nil
+            if v then c = v == CH.all_open and 0 or v == CH.partially_open and 2 or 3 else v = e.signal_state; c = v == SIG.open and 0 or v == SIG.closed and 3 or 1 end
+            out.g[#out.g + 1] = {p.x, p.y, c}
+          elseif p.x >= area[1][1] and p.x < area[2][1] and p.y >= area[1][2] and p.y < area[2][2] then
             out.m[#out.m + 1] = {e.unit_number or 0, e.name, r2(p.x), r2(p.y), r2(try(function() return e.orientation end) or 0)}
           end
-        end
-        for _, e in pairs(s.find_entities_filtered{area = area, type = {"rail-signal", "rail-chain-signal"}}) do
-          local c, v = 0, e.type == "rail-chain-signal" and e.chain_signal_state or nil
-          if v then c = v == CH.all_open and 0 or v == CH.partially_open and 2 or 3 else v = e.signal_state; c = v == SIG.open and 0 or v == SIG.closed and 3 or 1 end
-          out.g[#out.g + 1] = {e.position.x, e.position.y, c}
         end
       end
     end end
