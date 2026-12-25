@@ -49,7 +49,9 @@ class World:
                 while s.slow or time.time() < s.free: await asyncio.sleep(.5 if s.slow else max(.001, s.free - time.time()))
                 raw = await s.rcon.call(cmd)
             finally: s.turn.release()
-        text, _, cost = raw.rpartition('#'); ms = float(re.search(r'[\d.]+', cost)[0]) if cost else 5
+        text, _, cost = raw.rpartition('#')
+        if text.startswith('{"error"'): raise RuntimeError(f'{cmd}: {text.strip()}')
+        ms = float(re.search(r'[\d.]+', cost)[0]) if cost else 5
         s.free = max(s.free, time.time()) + ms / 1000 / (SHARE if s.playing else SHARE_EMPTY)
         q = s.cost.setdefault(cmd.split()[0], [0, 0, 0]); q[0] += 1; q[1] += ms; q[2] = max(q[2], ms)
         return text.strip()
@@ -108,7 +110,7 @@ class World:
                 for c in filter(None, (await s.ask(f'lm_chunks {i}')).split(';')): s.todo[(i, *map(int, c.split(',')))] = 1
             s.wake.set(); await s.send({'type': 'surfaces', 'surfaces': sf})
     async def poll(s):
-        last, seen = 0, None
+        last, seen, said = 0, None, None
         while True:
             try:
                 head, *d = (await s.ask('lm_dirty', True)).split(';'); tick, s.playing = map(int, head.split()); t = time.time()
@@ -122,10 +124,10 @@ class World:
                     s.todo[k] = 0     # 0 = just changed, goes first
                 if d: s.wake.set()
                 if not s.slow and time.time() - last > 15: await s.refresh_surfaces(); last = time.time()
-                if not s.online: s.online = True; await s.send({'type': 'online', 'v': True})
+                if not s.online: s.online, said = True, None; print('Connected to Factorio', flush=True); await s.send({'type': 'online', 'v': True})
             except asyncio.CancelledError: raise
             except Exception as e:
-                if s.online or not last: print('Factorio server not reachable:', repr(e)); last = last or 1
+                if repr(e) != said: said = repr(e); print('Factorio server not reachable:', said[:300], flush=True)
                 if s.online: s.online = False; await s.send({'type': 'online', 'v': False})
                 await asyncio.sleep(3)
             await asyncio.sleep(1)

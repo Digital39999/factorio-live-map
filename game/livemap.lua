@@ -337,7 +337,7 @@ function M.add_commands()
   end)
   command("lm_dirty", function()
     local out = {game.tick .. " " .. #game.connected_players}
-    for k, v in pairs(store().dirty) do out[#out + 1] = k .. ":" .. v end
+    for k, v in pairs(store().dirty) do out[#out + 1] = k .. ":" .. (v == 1 and 1 or 2) end      -- saves from an older version hold "true" here
     store().dirty = {}
     rcon.print(table.concat(out, ";"))
   end)
