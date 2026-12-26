@@ -735,6 +735,8 @@ function tell(list) {   // the area is only sent when close enough to see enemie
 }
 const title = s => s.platform ? s.platform : (s.name[0].toUpperCase() + s.name.slice(1)).replace(/[-_]/g, ' ')
 function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); looks.clear(); for (const c of circuits.values()) for (const m of c.m) { gl.deleteBuffer(m.b); gl.deleteVertexArray(m.vao) } circuits.clear(); indexed = false; aims.clear(); cranes.clear(); drawn = null; for (const w of grids.values()) { gl.deleteBuffer(w.b); gl.deleteVertexArray(w.vao) } grids.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
+// what sits below the players moves down as far as they need
+new ResizeObserver(() => { const h = $('#players').offsetHeight; document.documentElement.style.setProperty('--down', (h && h + 6) + 'px') }).observe($('#players'))
 // planets and platforms as two lists, like in the game. On a phone they open from one button
 function bar() {
   if (nums) board(); const box = $('#worlds'), row = s => { const b = document.createElement('button'), t = document.createElement('span'); t.textContent = title(s); b.append(t); X?.mark?.(b, s); b.className = s.i === surf ? 'on' : ''; b.onclick = () => { box.classList.remove('open'); setFollow(null); if (s.i !== surf) go(s.i) }; return b }
