@@ -73,7 +73,7 @@ body.plain .extra{display:none!important}
 
 .g-input{width:100%;height:36px;margin-bottom:8px;font:inherit;color:#000;background:#f1be64;border:4px solid;border-image:var(--g-deepin) 8;padding:0 8px;outline:0}.g-input::placeholder{color:#0009}.g-input:focus{background:#ffd98f}
 .g-info2{width:100%}.g-kv{justify-content:space-between;flex-wrap:nowrap}.g-tight{gap:0}.red{color:#ff7a6e!important}.green{color:#73e07c!important}.g-stack{display:flex;flex-direction:column;gap:8px;min-height:0}.g-three.two{grid-template-columns:1fr 1fr}.two .g-rows{height:400px}
-.nets>:first-child{flex:0 0 380px!important}.g-log{height:470px}.g-ev{display:flex!important;width:100%;gap:8px;align-items:center;text-align:left;padding:5px 8px!important;white-space:normal!important}button.g-ev:hover{background:#ffffff18!important}.g-ev em{font-style:normal;opacity:.6}.g-gap{width:24px;height:24px}.grow{overflow-wrap:anywhere}
+.nets>:first-child{flex:0 0 380px!important}.grow{overflow-wrap:anywhere}
 #signs .say{white-space:pre-wrap;max-width:260px;background:#15171be6;text-align:center}.small.g-win .nets>*{flex:none!important}.small .g-three.two{grid-template-columns:1fr}
 
 /* loading signs */

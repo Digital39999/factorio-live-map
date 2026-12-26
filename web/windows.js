@@ -354,7 +354,7 @@ export async function start(M) {
     w.body.replaceChildren(tabs, h('div', 'g-shallow g-pad g-stack', times, d ? h('div', 'g-three two', ...cols) : wait()))
   }
 
-  // ---- alerts and the event log ----
+  // ---- alerts ----
   const ALERT = {entity_destroyed: 'destroyedicon', entity_under_attack: 'dangericon', turret_fire: 'dangericon', turret_out_of_ammo: 'ammoicon', train_out_of_fuel: 'fuelicon', not_enough_repair_packs: 'notenoughrepairpacksicon', not_enough_construction_robots: 'notenoughconstructionrobotsicon', no_material_for_construction: 'nobuildingmaterialicon', no_storage: 'nostoragespaceicon', no_platform_storage: 'noplatformstoragespaceicon', no_roboport_storage: 'noroboportstoragespaceicon', fluid_mixing: 'fluidmixingicon', train_no_path: 'nopathicon'}
   const badge = (k, z) => { const i = h('i', 'g-img'); i.style.cssText = `width:${z}px;height:${z}px;background-image:var(--g-${G.skin[ALERT[k]] ? ALERT[k] : 'warningicon'})`; return i }, called = k => T('alerts-config-gui', 'name-' + k), next = {}
   function alarms() {
@@ -366,14 +366,6 @@ export async function start(M) {
       const e = pool[n] ??= pins.appendChild(badge(k, 28)); n++; if (e.k !== k) { e.k = k; e.style.backgroundImage = `var(--g-${G.skin[ALERT[k]] ? ALERT[k] : 'warningicon'})` } e.hidden = false; e.style.transform = `translate(${X - 14}px,${Y - 14}px)` }
     for (; n < pool.length; n++) pool[n].hidden = true
   }
-  const ago = t => { const v = Math.max(0, (M.tick() - t) / 60); return v < 60 ? 'now' : v < 3600 ? Math.floor(v / 60) + 'm' : v < 86400 ? Math.floor(v / 3600) + 'h' : Math.floor(v / 86400) + 'd' }
-  function events() { win('log', 'Events', 520, 560, drawLog, () => [['log']], true) }
-  function drawLog(w) {
-    const says = q => ({chat: [h('b', '', (q.w ?? 'Server') + ': '), rich(q.d)], join: [h('b', '', q.w), ' joined the game'], left: [h('b', '', q.w), ' left the game'], died: [h('b', '', q.w), q.d ? ` was killed by ${name(q.d, 'e')}` : ' died'], research: ['Research finished: ', h('b', '', name(q.d, 't'))], rocket: ['A rocket was launched'], achievement: [h('b', '', q.w), ' earned ', h('b', '', name(q.d, 'a'))], lost: ['Lost ', h('b', '', name(q.w, 'e', 'i')), q.n > 1 ? ` and ${q.n - 1} more nearby` : '']}[q.k] ?? [q.k])
-    const mark = q => ({lost: () => pic(find(q.w, 'entity') ?? find(q.w), 24), research: () => pic(G.techs[q.d]?.i, 24), rocket: () => pic(find('rocket-silo'), 24), died: () => badge('entity_destroyed', 24)}[q.k]?.() ?? h('i', 'g-pic g-gap')), l = arr(wins(['log'])).slice().sort((a, b) => b.i - a.i)
-    w.body.replaceChildren(h('div', 'g-shallow g-pad', h('div', 'g-deep g-scroll g-log', ...l.map(q => { const e = h(q.x === undefined ? 'div' : 'button', 'g-ev', mark(q), h('span', 'grow', ...says(q)), h('em', '', ago(q.t))); if (q.x !== undefined) e.onclick = () => { M.go(q.s, q.x, q.y); M.near(12) }; return e }), l.length ? '' : lack(['log']) ? wait() : h('p', 'g-pad dim', 'Nothing has happened since the map was added.'))))
-  }
-
   // ---- search ----
   let ask = '', found = null; const words = []; const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   function index() { if (words.length) return; const got = new Set(), add = (n, k, kind) => { const t = name(n, ...k); if (got.has(t + kind)) return; got.add(t + kind); words.push({t, f: fold(t), n, kind}) }
@@ -414,7 +406,7 @@ export async function start(M) {
   const icon = (n, tip, fn) => { const e = btn('', fn, svg(n)); e.title = tip; e.setAttribute('aria-label', tip); return e }
   const toggle = (id, fn) => open.has(id) ? close(id) : fn(), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', space: 'platforms', production: 'production', nets: 'networks', power: 'power', search: 'search'}
   const tools = {tech: icon('flask-conical', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('train-front', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('rocket', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), space: icon('orbit', 'Space map', () => toggle('space', space)), production: icon('factory', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('bot', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)),
-    power: icon('zap', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))), log: icon('bell', 'Events', () => toggle('log', events)), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search))}
+    power: icon('zap', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search))}
   const side = h('div', 'extra', ...Object.values(tools)), menu = h('div', 'extra'), layers = icon('layers', 'Choose what is shown', () => { menu.hidden = !menu.hidden; marks() }), boxes = new Map(); menu.id = 'menu'; menu.hidden = true; layers.classList.add('extra')
   function fillMenu() {
     boxes.clear(); menu.replaceChildren(...MENU.flatMap(([t, l]) => { const q = l.filter(q => !q[3] || M.can(q[3])); return q.length ? [h('h2', '', t), ...q.map(([k, i, n]) => { const c = h('input'); c.type = 'checkbox'; c.onchange = () => write(k, c.checked); boxes.set(k, c); return h('label', '', svg(i), h('span', '', n), h('i', 'spin'), c) })] : [] })); marks()
@@ -425,7 +417,7 @@ export async function start(M) {
     const s = M.surf(), w = {pollution: on.pollution && lack(['pollution', s]), turret: on.turret && lack(['marks', s]), logistic: on.logistic && lack(['marks', s]), electric: on.electric && lack(['grid', s]), circuit: on.circuit && M.waits.has('wires'), fluids: M.show.fluids && M.waits.has('look')}
     for (const [k, c] of boxes) c.parentNode.classList.toggle('busy', !!w[k]); layers.classList.toggle('busy', !!(w.pollution || w.turret || w.logistic || w.electric || w.circuit))
   }
-  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['space', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); fillMenu() }
+  function may() { for (const k in tools) tools[k].style.display = M.can(PART[k]) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['space', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); fillMenu() }
   addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { menu.hidden = true; marks() } })
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !off && M.can('search')) { e.preventDefault(); open.has('find') ? open.get('find').box.focus() : search() } })
   const bell = h('div', 'extra'), job = btn('extra', () => toggle('tech', research)); bell.id = 'bell'; job.id = 'job'; job.style.display = 'none'; D.querySelector('#bar').prepend(side); D.querySelector('#tools').prepend(layers); D.querySelector('#corner').append(job, bell, menu); may()

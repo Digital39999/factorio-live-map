@@ -12,6 +12,7 @@ for _, t in pairs{"character","unit","spider-unit","spider-leg","segment","segme
 local function store()
   local m = storage.livemap
   if not m then m = {dirty = {}}; storage.livemap = m end
+  if m.log then m.log, m.logged = nil, nil end      -- older versions kept a list of events here
   if not m.cars then      -- once: later ones are added when they are built
     m.cars, m.seen = {}, {}
     for _, s in pairs(game.surfaces) do
@@ -57,44 +58,18 @@ M.events = {}
 local function on(names, fn)
   for _, n in pairs(names) do local id = defines.events[n]; if id then M.events[id] = fn end end
 end
--- what happened lately: chat, people coming and going, research, losses. The newest 80 are kept in the save
-local function note(kind, who, text, s, x, y)
-  local m = store(); m.log, m.logged = m.log or {}, (m.logged or 0) + 1
-  m.log[#m.log + 1] = {i = m.logged, t = game.tick, k = kind, w = who, d = text, s = s, x = x, y = y}
-  if #m.log > 80 then table.remove(m.log, 1) end
-end
-local function named(ev) local p = ev.player_index and game.get_player(ev.player_index); return p and p.name or nil end
 on({"on_built_entity","on_robot_built_entity","on_space_platform_built_entity","script_raised_built","script_raised_revive",
   "on_player_mined_entity","on_robot_mined_entity","on_space_platform_mined_entity","script_raised_destroy",
   "on_player_rotated_entity","on_player_flipped_entity","on_resource_depleted","on_entity_cloned","on_tower_planted_seed",
-  "on_tower_mined_plant","on_biter_base_built"}, on_entity)
+  "on_tower_mined_plant","on_biter_base_built","on_entity_died"}, on_entity)
 on({"on_player_built_tile","on_robot_built_tile","on_space_platform_built_tile","on_player_mined_tile","on_robot_mined_tile",
   "on_space_platform_mined_tile","script_raised_set_tiles"}, on_tiles)
 on({"on_chunk_charted"}, on_chart)
-on({"on_entity_died"}, function(ev)
-  on_entity(ev); local e = ev.entity
-  if e.valid and e.force.name == "player" and e.type ~= "character" and not SKIP[e.type] then
-    local l = store().log; l = l and l[#l]      -- a whole wall going down is one line, not two hundred
-    if l and l.k == "lost" and l.w == e.name and l.s == e.surface_index and game.tick - l.t < 1800 then l.n, l.t = (l.n or 1) + 1, game.tick; store().logged = store().logged + 1; l.i = store().logged
-    else note("lost", e.name, nil, e.surface_index, math.floor(e.position.x), math.floor(e.position.y)) end
-  end
-end)
-on({"on_console_chat"}, function(ev) if ev.message then note("chat", named(ev), string.sub(ev.message, 1, 300)) end end)
-on({"on_player_joined_game"}, function(ev) note("join", named(ev)) end)
-on({"on_player_left_game"}, function(ev) note("left", named(ev)) end)
-on({"on_player_died"}, function(ev)
-  local p, c = game.get_player(ev.player_index), ev.cause
-  if p then note("died", p.name, c and c.valid and c.name or nil, p.physical_surface_index, math.floor(p.physical_position.x), math.floor(p.physical_position.y)) end
-end)
-on({"on_research_finished"}, function(ev) if not ev.by_script and ev.research.force.name == "player" then note("research", nil, ev.research.name) end end)
-on({"on_rocket_launched"}, function(ev) local e = ev.rocket_silo; if e and e.valid then note("rocket", nil, nil, e.surface_index, math.floor(e.position.x), math.floor(e.position.y)) end end)
-on({"on_achievement_gained"}, function(ev) note("achievement", named(ev), type(ev.achievement) == "string" and ev.achievement or ev.achievement.name) end)
-
 -- The settings window, opened in the game with /livemap by an admin: what visitors of the map may see
-local PARTS = {{"players", "Players"}, {"chat", "Chat (anyone who can open the map reads it)"}, {"log", "Events: losses, research, people joining"}, {"alerts", "Alerts"}, {"enemies", "Enemies"}, {"robots", "Robots"}, {"trains", "Trains and schedules"},
+local PARTS = {{"players", "Players"}, {"alerts", "Alerts"}, {"enemies", "Enemies"}, {"robots", "Robots"}, {"trains", "Trains and schedules"},
   {"platforms", "Space platforms"}, {"tags", "Map tags and station names"}, {"alt", "Alt mode"}, {"circuit", "Circuit wires and signals"}, {"entity", "Clicking a building for its status and contents"}, {"networks", "Robot network contents"},
   {"production", "Production and kill statistics"}, {"power", "Electric network"}, {"research", "Technologies"}, {"pollution", "Pollution"}, {"cover", "Turret and robot coverage"}, {"search", "Search"}, {"drawn", "What mods draw, like the lights of disco labs"}, {"stats", "Numbers in the corners"}}
-local function allowed(k) local v = (store().set or {})[k]; if v == nil then return k ~= "chat" end; return v end
+local function allowed(k) local v = (store().set or {})[k]; return v ~= false end
 local function settings(p)
   local g = p.gui.screen; if g.livemap_config then g.livemap_config.destroy(); p.opened = nil; return end
   local w = g.add{type = "frame", name = "livemap_config", direction = "vertical"}
@@ -292,7 +267,6 @@ function M.add_commands()
     if p.admin then settings(p) else p.print("Only admins can change the live map.") end
   end)
   command("lm_config", function() local o = {}; for _, q in pairs(PARTS) do o[q[1]] = allowed(q[1]) end; reply(o) end)
-  command("lm_log", function() local m = store(); reply(m.log or {}) end)
   command("lm_state", function() reply(state()) end)
   command("lm_surfaces", function()
     local out = {}
@@ -820,7 +794,7 @@ function M.add_commands()
   end)
   command("lm_dirty", function()
     local m = store()
-    local out = {game.tick .. " " .. #game.connected_players .. " " .. (m.rev or 0) .. " " .. (m.logged or 0)}
+    local out = {game.tick .. " " .. #game.connected_players .. " " .. (m.rev or 0)}
     for k, v in pairs(store().dirty) do out[#out + 1] = k .. ":" .. (v == 1 and 1 or 2) end      -- saves from an older version hold "true" here
     store().dirty = {}
     rcon.print(table.concat(out, ";"))

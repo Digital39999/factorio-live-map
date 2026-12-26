@@ -28,7 +28,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Mods** | Buildings, items and technologies from your mods, and what mods draw while the game runs, like the lights of disco labs. |
 | **The game's own windows** | Production, kills, electric network, technologies, trains, space platforms and what every robot network holds, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
 | **Search** | `Ctrl` + `F` finds buildings, items, players, stations and technologies, and marks where things stand, are made or are stored. |
-| **Alerts and events** | The game's alerts on the map, and a list of losses, research, rockets and who came or left. |
+| **Alerts** | The game's alerts on the map and counted at the top. Click one to go there. |
 | **Map view** | Prefer the game's flat map colours when zoomed out? Press Map. Off by default. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
@@ -110,7 +110,7 @@ The image is built by GitHub from this repository: `ghcr.io/digital39999/factori
 
 **It stays out of the game's way.** While people play, the map may use at most 0.5% of the game's time, and it pauses if the game falls behind.
 
-**Admins choose what visitors see.** Type `/livemap` in the game and tick what the map may show. What is switched off is not asked from the game at all. Chat starts switched off, because anyone who can open the page could read it.
+**Admins choose what visitors see.** Type `/livemap` in the game and tick what the map may show. What is switched off is not asked from the game at all.
 
 Set `EXTRAS: "off"` on the map to switch alt mode, search, the windows and the overlays off for everyone.
 

@@ -31,10 +31,10 @@ MAX_VIEWERS = 200
 REG = 16   # chunks per overview picture side
 # Windows and overlays: how many numbers each one takes, and how often it is read while somebody has it open
 WINDOWS = {'power': (4, 1.5), 'graph': (4, 5), 'research': (0, 2), 'techs': (0, 25), 'trains': (0, 2), 'train': (1, 1), 'platforms': (0, 2), 'pollution': (1, 20), 'marks': (1, 2),
-           'entity': (3, 1), 'nets': (1, 5), 'net': (2, 3), 'prod': (3, 3), 'pgraph': (3, 6), 'alerts': (0, 3), 'log': (0, 1), 'drawn': (1, .8), 'grid': (1, 3)}
+           'entity': (3, 1), 'nets': (1, 5), 'net': (2, 3), 'prod': (3, 3), 'pgraph': (3, 6), 'alerts': (0, 3), 'drawn': (1, .8), 'grid': (1, 3)}
 # which of the game's settings (/livemap) switches each of them off
 NEEDS = {'power': 'power', 'graph': 'power', 'research': 'research', 'techs': 'research', 'trains': 'trains', 'train': 'trains', 'platforms': 'platforms', 'pollution': 'pollution', 'marks': 'cover',
-         'entity': 'entity', 'nets': 'networks', 'net': 'networks', 'prod': 'production', 'pgraph': 'production', 'alerts': 'alerts', 'log': 'log', 'drawn': 'drawn', 'grid': 'power'}
+         'entity': 'entity', 'nets': 'networks', 'net': 'networks', 'prod': 'production', 'pgraph': 'production', 'alerts': 'alerts', 'drawn': 'drawn', 'grid': 'power'}
 TURRETS = {'ammo-turret', 'electric-turret', 'fluid-turret', 'artillery-turret'}
 def windows(v):
     out = []
@@ -75,7 +75,7 @@ class World:
         s.playing, s.slow, s.free, s.turn, s.only, s.cost, s.ahead = 1, False, 0.0, Line(), set(), {}, 0
         s.alts, s.looks, s.circ, s.told = set(), set(), set(), set()
         s.names, s.uses, s.swept = {}, {}, {}      # for the search: buildings by chunk; recipes and goods by square; when a square was read
-        s.may, s.rev, s.logged = json.loads(s.db.execute("select v from last where k='lm_config'").fetchone()[0]) if s.db.execute("select v from last where k='lm_config'").fetchone() else {'chat': False}, None, None
+        s.may, s.rev = json.loads(s.db.execute("select v from last where k='lm_config'").fetchone()[0]) if s.db.execute("select v from last where k='lm_config'").fetchone() else {}, None
         s.marks, s.shown = {}, {}
         s.frozen, s.hold, s.memo = False, False, {}
         # the last answer to every question, with the game's time: it is what everybody sees while the game is paused or off
@@ -213,7 +213,7 @@ class World:
         last, seen, said, runs = 0, None, None, False
         while True:
             try:
-                head, *d = (await s.ask('lm_dirty', True)).split(';'); tick, s.playing, rev, logged = (*map(int, head.split()), 0, 0)[:4]; t = time.time(); s.tick = tick
+                head, *d = (await s.ask('lm_dirty', True)).split(';'); tick, s.playing, rev = (*map(int, head.split()), 0)[:3]; t = time.time(); s.tick = tick
                 if s.playing or s.before is not None and not 0 <= tick - s.before < 120: s.forget('pause')      # the world has moved on
                 if s.before is not None: s.same, s.before = s.whole and 0 <= tick - s.before < 120, None
                 s.remember('tick', 'read' if s.listed and not (s.todo or d) else '')
@@ -238,7 +238,6 @@ class World:
                     s.todo[k] = 0     # 0 = just changed, goes first
                 if d: s.wake.set()
                 if rev != s.rev: await s.settings(rev)
-                if logged != s.logged: s.logged = logged; s.shown.pop(('log',), None); s.memo.pop('lm_log', None)
                 if not s.slow and time.time() - last > 15: await s.refresh_surfaces(); last = time.time()
                 if not (s.playing or s.frozen or runs): seen, s.hold = (t, tick), True      # nobody online: is the game paused?
             except asyncio.CancelledError: raise
@@ -248,14 +247,13 @@ class World:
                 if s.online: s.online = False; await s.send({'type': 'online', 'v': False})
                 await asyncio.sleep(3)
             await (s.rest() if s.frozen else asyncio.sleep(1))
-    def ok(s, k): return s.may.get(k, k != 'chat')
+    def ok(s, k): return s.may.get(k, True)
     async def settings(s, rev):
         """What an admin allows with /livemap in the game. Switched off parts are neither shown nor asked for."""
         s.memo.pop('lm_config', None)
         try: s.may = json.loads(await s.ask('lm_config'))
         except RuntimeError: pass      # a save with an older script
         s.rev = rev; await s.send({'type': 'extras', 'v': EXTRAS, 'may': s.may})
-        for k in [k for k in s.shown if k[0] == 'log']: s.shown.pop(k)
     async def positions(s):
         while True:
             rest = .2
@@ -337,9 +335,6 @@ class World:
             blocks, out = {(x // 12, y // 8) for f, x, y in s.chunks if f == a[0]}, []
             for x, y in sorted(blocks): out += json.loads(await s.ask(f'lm_pollution {a[0]} {x * 12} {y * 8} {x * 12 + 11} {y * 8 + 7}'))
             return json.dumps(out, separators=(',', ':'))
-        if kind == 'log':
-            l = json.loads(await s.ask('lm_log'))
-            return json.dumps([q for q in l or [] if s.ok('chat' if q['k'] == 'chat' else 'log')], separators=(',', ':'))
         if kind == 'pgraph':
             now = s.shown.get(('prod', *a)); out = [{}, {}]
             if not now or a[2] == 9: return ''
@@ -381,12 +376,12 @@ class World:
             except Exception as e: print('Window', k[0], repr(e)[:200], flush=True); s.shown.pop(k, None); await asyncio.sleep(2)
         busy = {}
         while True:
-            now, want = time.time(), {k for c in s.clients.values() for k in c.get('w', ()) if s.ok(NEEDS[k[0]]) or k[0] == 'log' and s.ok('chat')}
+            now, want = time.time(), {k for c in s.clients.values() for k in c.get('w', ()) if s.ok(NEEDS[k[0]])}
             for k in [k for k in s.shown if k not in want and now - s.shown[k][0] > 60]: s.shown.pop(k)
             for k in want:
                 for ws, c in list(s.clients.items()):      # somebody else already has this open
                     if k in c.get('w', ()) and k not in c['got'] and k in s.shown: c['got'].add(k); await s.push(ws, f'{{"type":"win","k":{json.dumps(k)},"d":{s.shown[k][1]}}}')
-                if k not in busy and now - s.shown.get(k, (0,))[0] > (WINDOWS[k[0]][1] if k[0] != 'log' else 1e9): busy[k] = asyncio.create_task(one(k)); busy[k].add_done_callback(lambda _, k=k: busy.pop(k, None))
+                if k not in busy and now - s.shown.get(k, (0,))[0] > WINDOWS[k[0]][1]: busy[k] = asyncio.create_task(one(k)); busy[k].add_done_callback(lambda _, k=k: busy.pop(k, None))
             await asyncio.sleep(.15)
     async def alt(s): await s.squares('alt', 'a', s.alts, 8, 'alt')
     async def insides(s): await s.squares('look', 'l', s.looks, 6)

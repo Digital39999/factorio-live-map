@@ -801,4 +801,4 @@ function board() {
 }
 board()
  window.cam = cam; window.go = go; stats.areas = areas; connect(); requestAnimationFrame(frame)
-import(`/web/windows.js${new URL(import.meta.url).search}`).then(async m => { X = await m.start({S, SPRITES, cam, cv, live, setFollow, go: (...a) => { setFollow(null); go(...a) }, surf: () => surf, worlds: () => worlds, title, show, setShow, can, on, labels: () => signs, now: () => state.tick ?? snaps.at(-1)?.tick ?? 0, tick: () => snaps.at(-1)?.tick ?? 0, alt: () => altOn, waits, setAlt, info: () => info, setInfo, extras: () => extras, near: z => { cam.tz = Math.max(cam.tz, z); cam.ax = cam.ay = 0 }}); if (!extras) X.off(); bar() })
+import(`/web/windows.js${new URL(import.meta.url).search}`).then(async m => { X = await m.start({S, SPRITES, cam, cv, live, setFollow, go: (...a) => { setFollow(null); go(...a) }, surf: () => surf, worlds: () => worlds, title, show, setShow, can, on, labels: () => signs, now: () => state.tick ?? snaps.at(-1)?.tick ?? 0, alt: () => altOn, waits, setAlt, info: () => info, setInfo, extras: () => extras, near: z => { cam.tz = Math.max(cam.tz, z); cam.ax = cam.ay = 0 }}); if (!extras) X.off(); bar() })
