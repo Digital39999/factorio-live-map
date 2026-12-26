@@ -22,7 +22,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **The game's own windows** | Electric network, technologies, trains and space platforms, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
-| **Numbers** | Play time, research, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
+| **Numbers** | Play time, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
 
 **It never shows more than the game does.** Unexplored land is not sent to the browser at all. Enemies and robots appear only where a radar or a player sees them. A player who hides on the game's map is hidden here too.
 
