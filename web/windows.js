@@ -187,7 +187,7 @@ export async function start(M) {
   }
 
   // ---- overlays: pollution, turret coverage, logistic networks ----
-  const LAYERS = ['pollution', 'turret', 'logistic'], on = new Proxy({}, {get: (_, k) => M.on(k)}); let ver = 1, path = [], made = null
+  const on = new Proxy({}, {get: (_, k) => M.on(k)}); let ver = 1, path = [], made = null
   function join(boxes) {      // squares into separate rectangles, so nothing is darker where they overlap
     const xs = [...new Set(boxes.flatMap(b => [b[0], b[2]]))].sort((a, b) => a - b), ys = [...new Set(boxes.flatMap(b => [b[1], b[3]]))].sort((a, b) => a - b), out = []; let last = new Map()
     for (let j = 0; j + 1 < ys.length; j++) {
@@ -270,7 +270,7 @@ export async function start(M) {
   const ALERT = {entity_destroyed: 'destroyedicon', entity_under_attack: 'dangericon', turret_fire: 'dangericon', turret_out_of_ammo: 'ammoicon', train_out_of_fuel: 'fuelicon', not_enough_repair_packs: 'notenoughrepairpacksicon', not_enough_construction_robots: 'notenoughconstructionrobotsicon', no_material_for_construction: 'nobuildingmaterialicon', no_storage: 'nostoragespaceicon', no_platform_storage: 'noplatformstoragespaceicon', no_roboport_storage: 'noroboportstoragespaceicon', fluid_mixing: 'fluidmixingicon', train_no_path: 'nopathicon'}
   const badge = (k, z) => { const i = h('i', 'g-img'); i.style.cssText = `width:${z}px;height:${z}px;background-image:var(--g-${G.skin[ALERT[k]] ? ALERT[k] : 'warningicon'})`; return i }, called = k => T('alerts-config-gui', 'name-' + k), next = {}
   function alarms() {
-    const d = M.on('alerts') ? wins(['alerts']) : null, l = arr(d?.list); bell.replaceChildren(...Object.entries(d?.sum ?? {}).map(([k, n]) => { const e = btn('g-alarm', () => { const q = l.filter(a => a[0] === k && typeof a[2] === 'number'); if (!q.length) return; next[k] = ((next[k] ?? -1) + 1) % q.length; const a = q[next[k]]; M.go(a[1], a[2], a[3]); M.near(12) }, badge(k, 24), h('b', '', count(n))); e.title = `${called(k)}: ${n}. Click to go there.`; return e })); bell.style.display = bell.childNodes.length ? '' : 'none'
+    const d = M.on('alerts') ? wins(['alerts']) : null, l = arr(d?.list); bell.replaceChildren(...Object.entries(d?.sum ?? {}).map(([k, n]) => { const e = btn('', () => { const q = l.filter(a => a[0] === k && typeof a[2] === 'number'); if (!q.length) return; next[k] = ((next[k] ?? -1) + 1) % q.length; const a = q[next[k]]; M.go(a[1], a[2], a[3]); M.near(12) }, badge(k, 22), h('b', '', count(n))); e.title = `${called(k)}: ${n}. Click to go there.`; return e })); bell.style.display = bell.childNodes.length ? '' : 'none'
   }
   const pins = h('div', 'g-pins'), pool = []; D.querySelector('#signs').after(pins)
   function pin() {
@@ -316,26 +316,28 @@ export async function start(M) {
   }
 
   // ---- what to show ----
-  const V = 'gui-map-view-settings', MENU = [['On the map', [['players', T(V, 'show-player-names'), 'players'], ['trains', 'Trains', 'trains'], ['labels', 'Tags and train stop names', 'tags'], ['alerts', T('gui-alert-tooltip', 'title'), 'alerts'], ['enemies', 'Enemies', 'enemies'], ['robots', T(V, 'show-worker-robots'), 'robots'], ['signals', T(V, 'show-rail-signal-states')], ['ghosts', 'Ghosts'], ['copper', 'Copper wires'], ['circuit', 'Circuit wires', 'circuit']]],
-    ['Details up close', [['alt', 'Alt mode', 'alt'], ['fluids', 'Fluid in pipes and tanks'], ['screens', 'Combinator screens'], ['panels', 'Display panel text'], ['aiming', 'Aiming turrets, tower cranes']]], ['Overlays', [['pollution', T('gui-production', 'pollution'), 'pollution'], ['turret', T(V, 'show-turret-range'), 'cover'], ['logistic', T(V, 'show-logistic-network'), 'cover'], ['info', 'Numbers in the corners', 'stats']]]]
-  const read = k => k === 'alt' ? M.alt() : k === 'info' ? M.info() : M.show[k], write = (k, v) => { k === 'alt' ? M.setAlt(v) : k === 'info' ? M.setInfo(v) : M.setShow(k, v); ver++; alarms(); marks() }
-  function layers() { win('layers', 'Show on map', 300, 640, drawLayers, () => [], true) }
-  function drawLayers(w) {
-    w.body.replaceChildren(h('div', 'g-shallow g-pad g-scroll', ...MENU.flatMap(([t, l]) => [h('b', 'g-h2', t), ...l.filter(q => !q[2] || M.can(q[2])).map(([k, n]) => { const c = h('input', 'g-check'); c.type = 'checkbox'; c.checked = read(k); c.onchange = () => write(k, c.checked); return h('label', 'g-opt', c, n) })])))
-  }
+  const V = 'gui-map-view-settings', MENU = [['On the map', [['players', 'users', T(V, 'show-player-names'), 'players'], ['trains', 'train-front', 'Trains', 'trains'], ['labels', 'tag', 'Tags and train stop names', 'tags'], ['alerts', 'triangle-alert', T('gui-alert-tooltip', 'title'), 'alerts'], ['enemies', 'bug', 'Enemies', 'enemies'], ['robots', 'bot', T(V, 'show-worker-robots'), 'robots'], ['signals', 'signpost', T(V, 'show-rail-signal-states')], ['ghosts', 'ghost', 'Ghosts'], ['copper', 'cable', 'Copper wires'], ['circuit', 'circuit-board', 'Circuit wires', 'circuit']]],
+    ['Overlays', [['pollution', 'cloud', T('gui-production', 'pollution'), 'pollution'], ['turret', 'shield', T(V, 'show-turret-range'), 'cover'], ['logistic', 'waypoints', T(V, 'show-logistic-network'), 'cover']]], ['Details up close', [['fluids', 'droplet', 'Fluid in pipes and tanks'], ['screens', 'monitor', 'Combinator screens'], ['panels', 'message-square', 'Display panel text'], ['aiming', 'crosshair', 'Aiming turrets, tower cranes']]]]
+  const write = (k, v) => { M.setShow(k, v); ver++; alarms(); marks() }
 
-  // ---- the panel in the corner, like the one next to the game's minimap ----
-  const side = h('div', 'g-side extra'), icon = (k, tip, fn) => { const e = btn('g-tool', fn, h('i')); e.firstChild.style.backgroundImage = `var(--g-${k})`; e.firstChild.className = k[0] === 's' ? 'w' : ''; e.title = tip; e.setAttribute('aria-label', tip); return e }
-  const tools = {tech: icon('sidemenutechnologyicon', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('sidemenutrainicon', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('sidemenuspaceplatformsicon', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), production: icon('sidemenuproductionicon', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('sidemenulogisticnetworksicon', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)), power: icon('mapelectric', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))),
-    pollution: icon('mappollution', T('gui-production', 'pollution'), () => flip('pollution')), turret: icon('mapturret', T('gui-map-view-settings', 'show-turret-range'), () => flip('turret')), logistic: icon('maplogistic', T('gui-map-view-settings', 'show-logistic-network'), () => flip('logistic')), log: icon('sidemenualertsconfigicon', 'Events', () => toggle('log', events)), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search)), layers: icon('listview', 'Choose what is shown', () => toggle('layers', layers))}
-  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), flip = k => write(k, !read(k)), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', production: 'production', nets: 'networks', power: 'power', pollution: 'pollution', turret: 'cover', logistic: 'cover', search: 'search'}
-  function marks() { for (const k in tools) tools[k].setAttribute('aria-pressed', LAYERS.includes(k) ? on[k] : open.has(ID[k] ?? k)); const w = open.get('layers'); w?.el.querySelectorAll('.g-opt').forEach((e, i) => { const k = MENU.flatMap(q => q[1]).filter(q => !q[2] || M.can(q[2]))[i]?.[0]; if (k) e.firstChild.checked = read(k) }) }
-  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); const w = open.get('layers'); if (w) w.draw(w) }
+  // ---- the bar in the corner and its menu; one icon set, the pictures are in index.html ----
+  const NS = 'http://www.w3.org/2000/svg', svg = n => { const e = D.createElementNS(NS, 'svg'), u = D.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + n); e.setAttribute('aria-hidden', 'true'); e.append(u); return e }
+  const icon = (n, tip, fn) => { const e = btn('', fn, svg(n)); e.title = tip; e.setAttribute('aria-label', tip); return e }
+  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', production: 'production', nets: 'networks', power: 'power', search: 'search'}
+  const tools = {tech: icon('flask-conical', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('train-front', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('rocket', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), production: icon('factory', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('bot', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)),
+    power: icon('zap', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))), log: icon('bell', 'Events', () => toggle('log', events)), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search))}
+  const side = h('div', 'extra', ...Object.values(tools)), menu = h('div', 'extra'), layers = icon('layers', 'Choose what is shown', () => { menu.hidden = !menu.hidden; marks() }), boxes = new Map(); menu.id = 'menu'; menu.hidden = true; layers.classList.add('extra')
+  function fillMenu() {
+    boxes.clear(); menu.replaceChildren(...MENU.flatMap(([t, l]) => { const q = l.filter(q => !q[3] || M.can(q[3])); return q.length ? [h('h2', '', t), ...q.map(([k, i, n]) => { const c = h('input'); c.type = 'checkbox'; c.onchange = () => write(k, c.checked); boxes.set(k, c); return h('label', '', svg(i), h('span', '', n), c) })] : [] })); marks()
+  }
+  function marks() { for (const k in tools) tools[k].setAttribute('aria-pressed', open.has(ID[k] ?? k)); layers.setAttribute('aria-pressed', !menu.hidden); layers.setAttribute('aria-expanded', !menu.hidden); for (const [k, c] of boxes) c.checked = M.show[k] }
+  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); fillMenu() }
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { menu.hidden = true; marks() } })
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !off && M.can('search')) { e.preventDefault(); open.has('find') ? open.get('find').box.focus() : search() } })
-  const bell = h('div', 'g-bell'), job = btn('g-job', () => toggle('tech', research)); side.append(h('div', 'g-tools', ...Object.values(tools)), job, bell); D.querySelector('#corner').prepend(side); marks(); may()
+  const bell = h('div', 'extra'), job = btn('extra', () => toggle('tech', research)); bell.id = 'bell'; job.id = 'job'; job.style.display = 'none'; D.querySelector('#bar').prepend(side); D.querySelector('#tools').prepend(layers); D.querySelector('#corner').append(job, bell, menu); may()
   function numbers(g) {
     const n = g?.research; job.style.display = n ? '' : 'none'; if (!n) return; const t = Object.keys(G.techs).includes(n) ? n : null
-    job.replaceChildren(pic(G.techs[t]?.i, 32), h('span', '', h('b', '', name(n, 't')), h('span', 'g-line', thin(g.progress, 'rgb(0,255,0)'), h('em', '', Math.floor(g.progress * 100) + '%'))))
+    job.replaceChildren(pic(G.techs[t]?.i, 24), h('b', '', name(n, 't')), h('span', '', Math.floor(g.progress * 100) + '%')); job.style.setProperty('--p', g.progress)
   }
 
   return {
@@ -348,6 +350,6 @@ export async function start(M) {
       const q = cv.width / innerWidth, z = Math.min(cv.width, 520 * q), c = w.view; c.getContext('2d').drawImage(cv, (cv.width - z) / 2, (cv.height - z / 2) / 2, z, z / 2, 0, 0, c.width, c.height)
     },
     free() { const w = open.get('train'); if (w) w.free = true },
-    off() { off = true; for (const k of [...open.keys()]) close(k); side.style.display = 'none' }
+    off() { off = true; for (const k of [...open.keys()]) close(k); for (const e of [side, layers, job, bell, menu]) e.remove() }
   }
 }

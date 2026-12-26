@@ -119,6 +119,6 @@ More in [docs/technical.md](docs/technical.md).
 
 ## License
 
-[GPL-3.0](LICENSE). It covers the code. The game's graphics, also where they appear in the pictures above, belong to Wube Software. The icons on the Map, Alt and Stats buttons are from [Lucide](https://lucide.dev) (ISC license).
+[GPL-3.0](LICENSE). It covers the code. The game's graphics, also where they appear in the pictures above, belong to Wube Software. The icons in the top bar and its menu are from [Lucide](https://lucide.dev) (ISC license).
 
 This is a fan project, not made or supported by Wube Software.

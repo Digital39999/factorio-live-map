@@ -276,15 +276,17 @@ function movers() {
 let extras = true      // the server can switch this off with EXTRAS=off
 let altOn = localStorage.alt === '1'; const alts = new Map(), ab = $('#alt')
 function setAlt(v) { altOn = v; localStorage.alt = v ? '1' : '0'; ab.setAttribute('aria-pressed', v) }
-ab.onclick = () => setAlt(!altOn); setAlt(altOn)
+// switched on at a distance where it shows nothing: say so for a moment
+const hint = (e, t) => { e.dataset.far = t; e.classList.add('hint'); clearTimeout(e.t); e.t = setTimeout(() => e.classList.remove('hint'), 2500) }
+ab.onclick = () => { setAlt(!altOn); hint(ab, 'Zoom in to see it') }; setAlt(altOn)
 // the game's own map view: one flat colour per tile once zoomed out. Off unless somebody wants it
 const FLATZ = 6, fb = $('#flat'); let flatOn = localStorage.flat === '1'
 function setFlat(v) { flatOn = v; localStorage.flat = v ? '1' : '0'; fb.setAttribute('aria-pressed', v) }
-fb.onclick = () => setFlat(!flatOn); setFlat(flatOn)
+fb.onclick = () => { setFlat(!flatOn); hint(fb, 'Zoom out to see it') }; setFlat(flatOn)
 // Alt alone switches it. Alt+Tab and other shortcuts do not, so it counts when the key is let go
 let alone = false
 addEventListener('keydown', e => { if (e.key !== 'Alt') alone = false; else { e.preventDefault(); if (!e.repeat) alone = true } })
-addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); if (alone && extras) setAlt(!altOn); alone = false } })
+addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); if (alone && extras) ab.click(); alone = false } })
 addEventListener('blur', () => alone = false); addEventListener('pointerdown', () => alone = false)
 const ALTZ = 6, altSeen = () => altOn && extras && cam.z >= ALTZ      // further out the icons would be specks
 // What a chunk's buildings mean for alt mode, worked out once: what stands where, pipe shapes, and arrows that never change
