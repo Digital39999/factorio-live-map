@@ -137,16 +137,16 @@ export async function start(M) {
 
   // ---- schedules, trains and platforms ----
   function condition(c) {
-    const W = 'gui-train-wait-condition-description', t = c.t, sig = () => [pic(find(c.sig, c.kind), 20), ` ${c.op ?? ''} `, c.sig2 ? pic(find(c.sig2), 20) : (c.n ?? 0).toLocaleString('en')], sec = Math.round((c.ticks ?? 0) / 60)
+    const W = 'gui-train-wait-condition-description', t = c.t, sig = () => [hint(pic(find(c.sig, c.kind), 20), c.sig, c.kind), ` ${c.op ?? ''} `, c.sig2 ? hint(pic(find(c.sig2), 20), c.sig2) : (c.n ?? 0).toLocaleString('en')], sec = Math.round((c.ticks ?? 0) / 60)
     const lab = {time: ['time-condition', sec], inactivity: ['inactivity-condition', sec], full: ['full-condition'], empty: ['empty-condition'], not_empty: ['not-empty-condition'], robots_inactive: ['robots-inactive-condition'], passenger_present: ['passenger-present'], passenger_not_present: ['passenger-not-present'], fuel_full: ['fuel-full'], destination_full_or_no_path: ['destination-full-or-no-path'], damage_taken: ['damage-taken'],
       specific_destination_full: ['specific-destination-full', c.station], specific_destination_not_full: ['specific-destination-not-full', c.station], at_station: ['at-station', c.station], not_at_station: ['not-at-station', c.station], any_planet_import_zero: ['any-planet-import-zero']}[t]
     if (['item_count', 'fluid_count', 'circuit', 'fuel_item_count_all', 'fuel_item_count_any'].includes(t)) return h('span', 'g-flex', {item_count: 'Cargo: ', fluid_count: 'Fluid: ', circuit: 'Circuit: '}[t] ?? 'Fuel: ', ...(c.sig ? sig() : ['—']))
-    if (t.startsWith('request_')) return h('span', 'g-flex', say(W, t.replace(/_/g, '-'), ''), c.sig ? pic(find(c.sig, c.kind), 20) : '')
+    if (t.startsWith('request_')) return h('span', 'g-flex', say(W, t.replace(/_/g, '-'), ''), c.sig ? hint(pic(find(c.sig, c.kind), 20), c.sig, c.kind) : '')
     return rich(lab ? say(W, ...lab) : T(W, t.replace(/_/g, '-')) || cap(t))
   }
   function schedule(p) {
     const box = h('div', 'g-plan g-scroll'); arr(p?.records).forEach((r, i) => {
-      const planet = G.icons['p:' + r.name]; box.append(h('div', 'g-stop' + (i + 1 === p.current ? ' on' : '') + (r.temporary ? ' temp' : ''), h('i', 'g-play'), planet ? pic(planet, 24) : '', planet ? name(r.name, 'p') : rich(r.name ?? '—')))
+      const planet = G.icons['p:' + r.name]; box.append(h('div', 'g-stop' + (i + 1 === p.current ? ' on' : '') + (r.temporary ? ' temp' : ''), h('i', 'g-play'), planet ? hint(pic(planet, 24), r.name, 'planet') : '', planet ? name(r.name, 'p') : rich(r.name ?? '—')))
       arr(r.w).forEach((c, j) => box.append(h('div', 'g-cond', j ? h('em', '', c.both ? T('gui-train-wait-condition-description', 'and') : T('gui-train-wait-condition-description', 'or')) : '', h('span', 'g-box', condition(c)))))
     }); return box
   }
@@ -189,6 +189,33 @@ export async function start(M) {
     w.body.replaceChildren(h('div', 'g-cols hub', ...cols))
   }
 
+  // ---- the space map: planets on their orbits, the routes between them and every platform. Uses the platform list, nothing more is asked ----
+  function space() {
+    const P = G.space ?? {at: {}, ways: []}, w = win('space', 'Space map', 1240, 720, drawSpace, () => [['platforms']]); if (w.stage) return; w.watch = 'platform'
+    const stage = w.stage = h('div', 'g-space'), sv = D.createElementNS(NS, 'svg'), put = t => { const e = D.createElementNS(NS, t); sv.append(e); return e }, v = w.v = {x: 6, y: 0, k: 7}; w.body.replaceChildren(h('div', 'g-deep', stage)); stage.append(sv)
+    const spot = w.spot = n => { const [d, o] = P.at[n], a = o * 2 * Math.PI; return [d * Math.sin(a), -d * Math.cos(a)] }
+    const orbits = Object.entries(P.at).filter(([, q]) => q[3]).map(([, q]) => [put('circle'), q[0]]), ways = w.ways = P.ways.filter(q => P.at[q[0]] && P.at[q[1]]).map(q => [put('line'), ...q])
+    const at = n => M.worlds().find(s => s.planet === n || !s.planet && s.name === n), body = (n, size, called) => { const e = btn('g-body1', () => { const s = at(n); if (s && !w.dragged) { M.go(s.i, 0, 0); close('space') } }, pic(G.icons['s:' + n], size), called && h('b', '', called)); stage.append(e); return e }
+    const star = G.icons['s:star'] && body('star', 96), all = Object.keys(P.at).map(n => [hint(body(n, 40 + 26 * P.at[n][2], name(n, 'p')), n, 'planet'), n]); if (star) star.disabled = true; w.ships = h('div'); stage.append(w.ships)
+    w.place = () => { const W = stage.clientWidth, H = stage.clientHeight, X = x => W / 2 + (x - v.x) * v.k, Y = y => H / 2 + (y - v.y) * v.k, z = Math.max(.35, Math.min(2.4, v.k / 7)); w.X = X; w.Y = Y
+      for (const [e, r] of orbits) { e.setAttribute('cx', X(0)); e.setAttribute('cy', Y(0)); e.setAttribute('r', r * v.k) }
+      for (const [e, a, b] of ways) { const [p, q] = [spot(a), spot(b)]; e.setAttribute('x1', X(p[0])); e.setAttribute('y1', Y(p[1])); e.setAttribute('x2', X(q[0])); e.setAttribute('y2', Y(q[1])) }
+      for (const [e, n] of [...star ? [[star]] : [], ...all]) { const [x, y] = n ? spot(n) : [0, 0]; e.style.left = X(x) + 'px'; e.style.top = Y(y) + 'px'; e.firstChild.style.zoom = z }
+      for (const e of w.ships.children) { e.style.left = X(e.at[0]) + (e.at[2] ? e.at[2] * z + 34 : 0) + 'px'; e.style.top = Y(e.at[1]) + (e.at[3] ?? 0) + 'px' } }
+    let grab = null; stage.onpointerdown = e => { grab = [e.clientX, e.clientY]; w.dragged = false }; stage.onpointerup = stage.onpointerleave = () => { grab = null }
+    stage.onpointermove = e => { if (!grab) return; const dx = e.clientX - grab[0], dy = e.clientY - grab[1]; if (!w.dragged && Math.hypot(dx, dy) < 5) return; w.dragged = true; v.x -= dx / v.k / w.z; v.y -= dy / v.k / w.z; grab = [e.clientX, e.clientY]; w.place() }
+    stage.onwheel = e => { e.preventDefault(); const r = stage.getBoundingClientRect(), mx = (e.clientX - r.left) / w.z - stage.clientWidth / 2, my = (e.clientY - r.top) / w.z - stage.clientHeight / 2, k = Math.max(2, Math.min(60, v.k * Math.exp(-e.deltaY * .0015))); v.x += mx / v.k - mx / k; v.y += my / v.k - my / k; v.k = k; w.place() }
+    v.k = Math.min(stage.clientWidth / 72, stage.clientHeight / 44); v.x = 24; drawSpace(w)
+  }
+  function drawSpace(w) {
+    if (!w.stage) return; const l = arr(wins(['platforms'])), lots = {}
+    for (const [e, a, b] of w.ways) e.setAttribute('class', l.some(p => p.to && (p.from === a && p.to === b || p.from === b && p.to === a)) ? 'on' : '')
+    w.ships.replaceChildren(...l.filter(p => G.space?.at[p.from ?? p.at ?? p.last]).map(p => {
+      const a = w.spot(p.from ?? p.at ?? p.last), b = p.to && G.space.at[p.to] ? w.spot(p.to) : null, f = p.far ?? 0, i = b ? 0 : (lots[p.at ?? p.last] = (lots[p.at ?? p.last] ?? 0) + 1), ship = h('i', 'g-ship' + (b ? ' go' : '')); if (b) ship.style.transform = `rotate(${Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI + 90}deg)`
+      const e = btn('g-body1', () => { if (!w.dragged && p.s) { M.go(p.s, 0, 0); M.near(10); close('space') } }, ship, h('b', '', rich(p.name)), h('span', 'g-far', b ? `${Math.round(f * 100)}% · ${p.speed} km/s` : '')); e.at = b ? [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] : [...a, 24 + 13 * G.space.at[p.from ?? p.at ?? p.last][2], (i - 1) * 40]; return e
+    })); w.place()
+  }
+
   // ---- overlays: pollution, turret coverage, logistic networks ----
   const on = new Proxy({}, {get: (_, k) => M.on(k)}); let ver = 1, path = [], made = null
   function join(boxes) {      // squares into separate rectangles, so nothing is darker where they overlap
@@ -223,7 +250,7 @@ export async function start(M) {
 
   // ---- the panel on the right, about whatever the mouse points at ----
   let facts = null, asked = false, target = null, timer = 0, full = false; const tip = h('div', 'g-win g-tip'); tip.id = 'tip'; tip.hidden = true; D.body.append(tip)
-  const learn = async () => { if (asked) return; asked = true; try { const r = await fetch(SPRITES + 'about.json'); if (!r.ok) throw 0; facts = await r.json() } catch { facts = {i: {}, e: {}, r: {}, f: {}} } paint() }
+  const learn = async () => { if (asked) return; asked = true; try { const r = await fetch(SPRITES + 'about.json'); if (!r.ok) throw 0; facts = await r.json() } catch { facts = {i: {}, e: {}, r: {}, f: {}, p: {}} } paint() }
   setTimeout(learn, 4000)
   const much = a => Array.isArray(a) ? `${a[0]}–${a[1]}` : q3(a), good = (n, a, k, p) => h('div', 'g-line g-good', pic(find(n, k === 'f' ? 'fluid' : undefined), 24), h('b', '', `${much(a)} ×`), h('span', '', `${name(n, k)}${p < 1 ? ` (${+(p * 100).toFixed(2)}%)` : ''}`))
   function recipe(n) {
@@ -236,20 +263,25 @@ export async function start(M) {
     if (kind === 'recipe' && facts.r[n]) return [...blurb(facts.r[n].d), ...recipe(n)]
     if (kind === 'fluid') { const f = facts.f[n]; return f ? [...blurb(f.d), ...rows(f.rows), ...(f.r ? recipe(f.r) : [])] : [] }
     const it = kind === 'entity' ? null : facts.i[n], e = facts.e[it?.e ?? n]
-    return [...blurb(it?.d ?? e?.d), ...rows(it?.rows), it?.spoil ? row('Spoils into:', pic(find(it.spoil), 20), name(it.spoil)) : '', ...rows(e?.rows), ...takes(e?.takes), ...(it?.r ? recipe(it.r) : []), it?.more ? h('b', 'g-h2', 'Other recipes') : '', it?.more ? h('div', 'g-line g-tight', ...it.more.map(q => pic(find(q, 'recipe'), 28))) : '']
+    if (kind === 'planet') { const p = facts.p?.[n]; return p ? [...blurb(p.d), ...rows(p.rows)] : [] }
+    if (kind === 'virtual') return []
+    const more = o => [...arr(o?.sec).flatMap(([t, l]) => [h('b', 'g-h2', t), ...rows(l)]), ...(o?.ammo?.length ? [h('b', 'g-h2', 'Ammunition'), h('div', 'g-line g-tight', ...o.ammo.map(m => pic(find(m), 28)))] : []), ...(o?.gives ? [h('b', 'g-h2', 'Gives'), ...o.gives.map(q => good(...q))] : [])]
+    return [...blurb(it?.d ?? e?.d), ...rows(it?.rows), it?.grows ? row('Grows into:', pic(find(it.grows, 'entity'), 20), name(it.grows, 'e')) : '', ...more(it), it?.spoil ? row('Spoils into:', pic(find(it.spoil), 20), name(it.spoil)) : '', ...rows(e?.rows), ...more(e), ...takes(e?.takes), ...(it?.r ? recipe(it.r) : []), it?.more ? h('b', 'g-h2', 'Other recipes') : '', it?.more ? h('div', 'g-line g-tight', ...it.more.map(q => pic(find(q, 'recipe'), 28))) : '']
   }
   function paint() {
     if (!target || off) { tip.hidden = true; return } if (!facts) { tip.replaceChildren(h('div', 'g-body', wait())); tip.hidden = false; return }
-    const {n, kind, at} = target, d = at && full ? wins(['entity', ...at]) : null, t = kind === 'technology' ? 't' : null, own = told(n, kind).filter(Boolean)
+    const {n, kind, at} = target, d = at && full ? wins(['entity', ...at]) : null, t = kind === 'technology' ? 't' : null, own = [...rows(target.more), ...told(n, kind)].filter(Boolean)
     const live = at && M.can('entity') ? d?.gone ? null : d ? inside(d, true) : h('div', 'g-shallow', wait('Asking the game')) : null
-    tip.replaceChildren(h('div', 'g-head', h('b', '', t ? name(n, 't') : kind === 'fluid' ? name(n, 'f') : kind === 'recipe' ? name(n, 'r', 'i', 'f') : kind === 'entity' ? name(n, 'e', 'i') : name(n))), h('div', 'g-body', own.length ? h('div', 'g-shallow g-pad', ...own) : '', live ?? '')); tip.hidden = false
+    tip.replaceChildren(h('div', 'g-head', h('b', '', target.called ?? (t ? name(n, 't') : kind === 'fluid' ? name(n, 'f') : kind === 'recipe' ? name(n, 'r', 'i', 'f') : kind === 'planet' ? name(n, 'p') : kind === 'virtual' ? name(n, 'v') : kind === 'entity' ? name(n, 'e', 'i') : name(n)))), h('div', 'g-body', own.length ? h('div', 'g-shallow g-pad', ...own) : '', live ?? '')); tip.hidden = false
   }
   function show(t, x) {      // it opens at once with what is known; the game is only asked when the mouse rests on a building
     clearTimeout(timer); full = false; target = t; if (!t) { tip.hidden = true; return } learn(); tip.classList.toggle('left', x > innerWidth - 380); if (t.at) timer = setTimeout(() => { full = true; paint() }, 350); paint()
   }
   let over = null
   D.addEventListener('pointerover', e => { if (e.pointerType === 'touch' || e.target === cv) return; let q = e.target; while (q && q !== D.body && !tips.has(q)) q = q.parentElement; const t = q && tips.get(q); if (!t) { if (over) { over = null; show(null) } return } if (over?.[0] === t[0] && over[1] === t[1] && target) return; over = t; show({n: t[0], kind: t[1]}, e.clientX) })
-  const corners = e => { const b = S.sel[e.n] ?? [-.5, -.5, .5, .5], q = S.ents[e.n].t === 'electric-pole' ? 0 : e.q, [l, t, r, m] = [b, [-b[3], b[0], -b[1], b[2]], [-b[2], -b[3], -b[0], -b[1]], [b[1], -b[2], b[3], -b[0]]][q]; return [e.x + l, e.y + t, e.x + r, e.y + m] }
+  // no mouse on a phone: tap an icon in a window for its panel, tap anywhere to close it
+  D.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') return; let q = e.target; while (q && q !== D.body && !tips.has(q)) q = q.parentElement; const t = q && !q.closest?.('button') && tips.get(q); if (t) show({n: t[0], kind: t[1]}, innerWidth); else if (!tip.hidden) show(null) })
+  const corners = e => { if (e.move) e = {...e, q: Math.round(e.o * 4) & 3}; const b = S.sel[e.n] ?? [-.5, -.5, .5, .5], q = S.ents[e.n]?.t === 'electric-pole' ? 0 : e.q, [l, t, r, m] = [b, [-b[3], b[0], -b[1], b[2]], [-b[2], -b[3], -b[0], -b[1]], [b[1], -b[2], b[3], -b[0]]][q]; return [e.x + l, e.y + t, e.x + r, e.y + m] }
 
   const frame = (a, b, c, d) => [a, b, c, b, c, b, c, d, c, d, a, d, a, d, a, b]
 
@@ -353,15 +385,15 @@ export async function start(M) {
   }
 
   // ---- what to show ----
-  const V = 'gui-map-view-settings', MENU = [['On the map', [['players', 'users', T(V, 'show-player-names'), 'players'], ['trains', 'train-front', 'Trains', 'trains'], ['labels', 'tag', 'Tags and train stop names', 'tags'], ['alerts', 'triangle-alert', T('gui-alert-tooltip', 'title'), 'alerts'], ['enemies', 'bug', 'Enemies', 'enemies'], ['robots', 'bot', T(V, 'show-worker-robots'), 'robots'], ['signals', 'signpost', T(V, 'show-rail-signal-states')], ['ghosts', 'ghost', 'Ghosts'], ['drawn', 'sparkles', 'Effects from mods', 'drawn'], ['circuit', 'circuit-board', 'Circuit wires', 'circuit']]],
+  const V = 'gui-map-view-settings', MENU = [['On the map', [['players', 'users', T(V, 'show-player-names'), 'players'], ['trains', 'train-front', 'Trains', 'trains'], ['labels', 'tag', 'Tags and train stop names', 'tags'], ['alerts', 'triangle-alert', T('gui-alert-tooltip', 'title'), 'alerts'], ['enemies', 'bug', 'Enemies and asteroids', 'enemies'], ['robots', 'bot', T(V, 'show-worker-robots'), 'robots'], ['signals', 'signpost', T(V, 'show-rail-signal-states')], ['ghosts', 'ghost', 'Ghosts'], ['drawn', 'sparkles', 'Effects from mods', 'drawn'], ['circuit', 'circuit-board', 'Circuit wires', 'circuit']]],
     ['Overlays', [['copper', 'cable', 'Power wires'], ['electric', 'zap', T(V, 'show-electric-network'), 'power'], ['pollution', 'cloud', T('gui-production', 'pollution'), 'pollution'], ['turret', 'shield', T(V, 'show-turret-range'), 'cover'], ['logistic', 'waypoints', T(V, 'show-logistic-network'), 'cover']]], ['Details up close', [['fluids', 'droplet', 'Fluid in pipes and tanks'], ['screens', 'monitor', 'Combinator screens'], ['panels', 'message-square', 'Display panel text'], ['aiming', 'crosshair', 'Aiming turrets, tower cranes']]]]
   const write = (k, v) => { M.setShow(k, v); ver++; alarms(); marks() }
 
   // ---- the bar in the corner and its menu; one icon set, the pictures are in index.html ----
   const NS = 'http://www.w3.org/2000/svg', svg = n => { const e = D.createElementNS(NS, 'svg'), u = D.createElementNS(NS, 'use'); u.setAttribute('href', '#i-' + n); e.setAttribute('aria-hidden', 'true'); e.append(u); return e }
   const icon = (n, tip, fn) => { const e = btn('', fn, svg(n)); e.title = tip; e.setAttribute('aria-label', tip); return e }
-  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', production: 'production', nets: 'networks', power: 'power', search: 'search'}
-  const tools = {tech: icon('flask-conical', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('train-front', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('rocket', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), production: icon('factory', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('bot', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)),
+  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', space: 'platforms', production: 'production', nets: 'networks', power: 'power', search: 'search'}
+  const tools = {tech: icon('flask-conical', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('train-front', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('rocket', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), space: icon('orbit', 'Space map', () => toggle('space', space)), production: icon('factory', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('bot', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)),
     power: icon('zap', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))), log: icon('bell', 'Events', () => toggle('log', events)), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search))}
   const side = h('div', 'extra', ...Object.values(tools)), menu = h('div', 'extra'), layers = icon('layers', 'Choose what is shown', () => { menu.hidden = !menu.hidden; marks() }), boxes = new Map(); menu.id = 'menu'; menu.hidden = true; layers.classList.add('extra')
   function fillMenu() {
@@ -373,7 +405,7 @@ export async function start(M) {
     const s = M.surf(), w = {pollution: on.pollution && lack(['pollution', s]), turret: on.turret && lack(['marks', s]), logistic: on.logistic && lack(['marks', s]), electric: on.electric && lack(['grid', s]), circuit: on.circuit && M.waits.has('wires'), fluids: M.show.fluids && M.waits.has('look')}
     for (const [k, c] of boxes) c.parentNode.classList.toggle('busy', !!w[k]); layers.classList.toggle('busy', !!(w.pollution || w.turret || w.logistic || w.electric || w.circuit))
   }
-  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); fillMenu() }
+  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['space', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); fillMenu() }
   addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { menu.hidden = true; marks() } })
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !off && M.can('search')) { e.preventDefault(); open.has('find') ? open.get('find').box.focus() : search() } })
   const bell = h('div', 'extra'), job = btn('extra', () => toggle('tech', research)); bell.id = 'bell'; job.id = 'job'; job.style.display = 'none'; D.querySelector('#bar').prepend(side); D.querySelector('#tools').prepend(layers); D.querySelector('#corner').append(job, bell, menu); may()
@@ -385,7 +417,7 @@ export async function start(M) {
   return {
     wants() { if (off) return []; const s = M.surf(), l = [...open.values()].flatMap(w => w.wants()); if (M.on('alerts')) l.push(['alerts']); if (on.pollution) l.push(['pollution', s]); if (on.turret || on.logistic) l.push(['marks', s]); if (on.electric) l.push(['grid', s]); if (on.drawn && cam.z >= 6) l.unshift(['drawn', s]); if (target?.at && full && M.can('entity')) l.unshift(['entity', ...target.at]); return l.slice(0, 12) },
     waits, got(k, d) { data.set(JSON.stringify(k), d); waits(); if (data.size > 40) data.delete(data.keys().next().value); if (k[0] === 'entity' && target?.at && full) paint(); if (k[0] === 'pollution' || k[0] === 'marks' || k[0] === 'grid') ver++; else if (k[0] === 'alerts') alarms(); else redraw(k[0]) },
-    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power, entity, box: e => frame(...corners(e)), hover(e, x) { over = null; show(e && {n: e.n, kind: 'entity', at: [M.surf(), e.x, e.y]}, x) }, may, miss() { if (open.has('entity')) close('entity') },
+    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power, entity, box: e => frame(...corners(e)), hover(e, x) { over = null; show(e && {n: e.n, kind: 'entity', called: e.player?.name, more: e.player?.afk ? [['Away', 'Yes']] : e.train ? [['Click', 'route and cargo']] : null, at: e.move || /^(tree|simple-entity|cliff)$/.test(S.ents[e.n]?.t) ? null : [M.surf(), e.x, e.y]}, x) }, may, miss() { if (open.has('entity')) close('entity') },
     after() {      // runs right after the map is drawn, so its picture can be used in the windows
       while (after.length) after.shift()(); pin(); const w = open.get('train'); if (!w?.view) return
       const t = M.live().trains.find(q => q.t === tid); if (!t) return; if (t.s !== M.surf()) M.go(t.s, t.x, t.y); if (!w.free) { const k = .12; cam.x += (t.x - cam.x) * k; cam.y += (t.y - cam.y) * k }

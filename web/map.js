@@ -442,14 +442,27 @@ function under1(px, py) {
   }
   return best
 }
+// players, vehicles, enemies, robots and asteroids come before whatever they are standing on
+function moving(px, py) {
+  if (cam.z < 6) return null; const x = (px - innerWidth / 2) / cam.z + cam.x, y = (py - innerHeight / 2) / cam.z + cam.y, st = live(); let best = null
+  const look = (n, X, Y, o, id, more) => { const b = S.sel[n] ?? [-.6, -.6, .6, .6], a = (o ?? 0) * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), u = (x - X) * c + (y - Y) * s, v = (y - Y) * c - (x - X) * s, size = (b[2] - b[0]) * (b[3] - b[1]); if (u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3] && (!best || size < best.size)) best = {size, n, x: X, y: Y, o: o ?? 0, id, move: true, ...more} }
+  if (on('players')) for (const p of st.players) if (p.s === surf && !p.v) look('character', p.x, p.y, 0, 'p' + p.id, {player: p})
+  for (const v of [...on('trains') ? st.trains : [], ...st.cars]) if (v.s === surf) look(v.n, v.x, v.y, v.o, 'v' + v.u, {train: v.t})
+  for (const q of movers()) if (S.ents[q[1]]) look(q[1], q[2], q[3], /asteroid|fish|robot/.test(S.ents[q[1]].t) ? 0 : q[4], 'm' + (q[0] || q[1]))
+  return best
+}
 // the panel on the right follows the mouse; looked up at most once a frame and only when the mouse has moved
 let hover = null, hx = 0, hy = 0, look1 = false; const ring = {vao: gl.createVertexArray(), b: gl.createBuffer(), n: 0}
-function point(e) { if (e.pointerType === 'touch' || !X || !extras) return; hx = e.clientX; hy = e.clientY; if (!look1) { look1 = true; requestAnimationFrame(() => { look1 = false; const h = pts.size ? null : under1(hx, hy); if (h?.x === hover?.x && h?.y === hover?.y && h?.n === hover?.n) return; hover = h; fillLines(ring, h ? X.box(h) : [], gl.DYNAMIC_DRAW); X.hover(h, hx) }) } }
+function aimAt() {
+  const h = pts.size ? null : moving(hx, hy) ?? under1(hx, hy); if (h?.x === hover?.x && h?.y === hover?.y && h?.n === hover?.n) return
+  const same = h?.id !== undefined && h.id === hover?.id && h.n === hover.n; hover = h; fillLines(ring, h ? X.box(h) : [], gl.DYNAMIC_DRAW); if (!same) X.hover(h, hx)
+}
+function point(e) { if (e.pointerType === 'touch' || !X || !extras) return; hx = e.clientX; hy = e.clientY; if (!look1) { look1 = true; requestAnimationFrame(() => { look1 = false; aimAt() }) } }
 cv.addEventListener('pointerleave', () => { if (hover) { hover = null; ring.n = 0; X?.hover(null) } })
 function tap(px, py) {
   if (!X || !extras) return; const x = (px - innerWidth / 2) / cam.z + cam.x, y = (py - innerHeight / 2) / cam.z + cam.y, r = Math.max(2.5, 14 / cam.z)
   const t = live().trains.filter(q => q.s === surf && q.t).map(q => [Math.hypot(q.x - x, q.y - y), q]).sort((a, b) => a[0] - b[0])[0]; if (t?.[0] < r) return X.train(t[1].t)
-  const best = under1(px, py)
+  let best = under1(px, py); if (best && /^(tree|simple-entity)$/.test(S.ents[best.n].t)) best = null
   if (!best) return X.miss(); if (S.ents[best.n].t === 'electric-pole' && !(on('circuit') && tied(best.x, best.y)) && can('power')) X.power(best.x, best.y); else X.entity(best)
 }
 const css = c => `rgb(${c.map(v => Math.round(v * 255))})`, tags = new Map(), chips = new Map()
@@ -622,8 +635,9 @@ function frame(now) {
     for (const q of movers().sort((a, b) => a[3] - b[3])) {
       const s = S.ents[q[1]], X = q[2] - bx, Y = q[3] - by
       if (!s) { dl[1].add(X - .6, Y - .6, 1.2, 1.2, 0, 0, 0, 0, .9, .1, .1, .9, -1); continue }
-      if (s.t !== 'unit') { fly.push([s, X, Y, q[4]]); continue }
-      const p = get(s, `${Math.round(q[4] * 16) % 16}.${q[5] ? Math.floor(now / 90) % 4 : 0}`); if (p?.s) put(dl[1], p.s, X, Y, .5); if (p?.b) put(dl[1], p.b, X, Y)
+      if (s.t === 'asteroid' || s.t === 'asteroid-chunk' || s.t === 'fish') { const n = Object.keys(s.v).length, p = get(s, q[0] % n); if (p?.b) put(s.t === 'fish' ? dl[0] : dl[2], p.b, X, Y); continue }      // floating things
+      if (!/^(unit|spider-unit|segment)/.test(s.t)) { fly.push([s, X, Y, q[4]]); continue }
+      const p = get(s, `${Math.round(q[4] * 16) % 16}.${q[5] && s.t === 'unit' ? Math.floor(now / 90) % 4 : 0}`); if (p?.s) put(dl[1], p.s, X, Y, .5); if (p?.b) put(dl[1], p.b, X, Y)
     }
     for (const [s, X, Y, o] of fly) { const p = get(s, Math.round(o * 4) % 4) ?? get(s, 0); if (p?.s) put(dl[2], p.s, X, Y, .4); if (p?.b) put(dl[2], p.b, X, Y) }
     sketches(dl[1], bx, by, dt, now, X0, Y0, X1, Y1)
@@ -632,6 +646,7 @@ function frame(now) {
       if (q.s !== surf || q.v || !man) continue; const d = (q.d >> 1) & 7, p = get(man, q.move ? `r${d}.${Math.floor(now / 45) % 11}` : `i${d}`); if (!p) continue
       if (p.s) put(dl[1], p.s, q.x - bx, q.y - by, .5); if (p.b) put(dl[1], p.b, q.x - bx, q.y - by); if (p.m) put(dl[1], p.m, q.x - bx, q.y - by, 1, q.c)
     }
+    if (hover?.move && extras && !pts.size) aimAt()      // the frame stays on whatever walks, drives or flies away
     const inside = extras && cam.z >= 8; if (inside && show.fluids) plumbing(dl[0], vis, bx, by, now); if (inside && show.screens) screens(dl[1], bx, by, X0, Y0, X1, Y1)
     guns(dl[1], vis, bx, by, dt); arms(dl[2], bx, by, dt)
     if (altSeen()) overlay(dl[2], bx, by, X0, Y0, X1, Y1, st.trains)

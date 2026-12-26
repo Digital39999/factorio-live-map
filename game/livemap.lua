@@ -328,7 +328,7 @@ function M.add_commands()
     local s, x1, y1, x2, y2, what = q:match("^(%d+) (-?%d+) (-?%d+) (-?%d+) (-?%d+) ?(%l*)$")
     s = game.surfaces[tonumber(s)]
     local kinds, own = {}, {}      -- own turrets and towers are known without a radar
-    for _, k in pairs{{"e", "unit", "spider-unit", "segmented-unit", "segment"}, {"r", "construction-robot", "logistic-robot", "combat-robot"}, {"g", "rail-signal", "rail-chain-signal"}, {"a", "ammo-turret", "electric-turret", "fluid-turret", "artillery-turret", "agricultural-tower"}} do
+    for _, k in pairs{{"e", "unit", "spider-unit", "segmented-unit", "segment", "asteroid", "fish"}, {"r", "construction-robot", "logistic-robot", "combat-robot"}, {"g", "rail-signal", "rail-chain-signal"}, {"a", "ammo-turret", "electric-turret", "fluid-turret", "artillery-turret", "agricultural-tower"}} do
       if what:find(k[1]) then for i = 2, #k do kinds[#kinds + 1] = k[i]; if k[1] == "a" then own[#own + 1] = k[i] end end end
     end
     local out, f, SIG = {m = {}, g = {}, a = {}, k = {}}, game.forces.player, defines.signal_state
@@ -352,6 +352,9 @@ function M.add_commands()
             out.m[#out.m + 1] = {e.unit_number or 0, e.name, r2(p.x), r2(p.y), r2(try(function() return e.orientation end) or 0)}
           end
         end
+        if s.platform and what:find("e") then for _, c in pairs(try(function() return s.platform.find_asteroid_chunks_filtered{area = area} end) or {}) do      -- small pieces are no entities
+          local p = c.position; out.m[#out.m + 1] = {0, c.name, r2(p.x or p[1]), r2(p.y or p[2]), 0}
+        end end
       end
     end end
     reply(out)

@@ -129,8 +129,8 @@ MAIN = ['graphics_set.animation', 'graphics_set.animations', 'graphics_set.north
         'picture_off', 'off_animation', 'animations', 'animation', 'sprites', 'sprite', 'base', 'picture_safe', 'power_on_animation', 'graphics_set.base_picture', 'idle', 'run_animation']
 UNDER = ['integration_patch', 'graphics_set.integration_patch', 'lower_layer_picture', 'base_picture', 'integration']
 ROLL = {'locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon', 'infinity-cargo-wagon'}
-SKIP = {'corpse', 'rail-remnants', 'segment', 'segmented-unit', 'cargo-pod', 'item-entity', 'capture-robot', 'armor', 'item-request-proxy',
-        'deconstructible-tile-proxy', 'tile-ghost', 'rocket-silo-rocket', 'rocket-silo-rocket-shadow', 'temporary-container', 'fish-corpse', 'spider-leg', 'asteroid', 'fish', 'spider-unit'}
+SKIP = {'corpse', 'rail-remnants', 'cargo-pod', 'item-entity', 'capture-robot', 'armor', 'item-request-proxy',
+        'deconstructible-tile-proxy', 'tile-ghost', 'rocket-silo-rocket', 'rocket-silo-rocket-shadow', 'temporary-container', 'fish-corpse', 'spider-leg'}
 NV = 8
 
 def half(ls, side):
@@ -232,6 +232,12 @@ def variants(t, p):
     elif t == 'unit':
         for i in range(16):
             for f in range(4): v[f'{i}.{f}'] = layers(p.get('run_animation'), frame=f * 4, turn=i / 16)
+    elif t in ('segment', 'segmented-unit', 'spider-unit'):      # demolishers piece by piece; stompers and strafers without their legs
+        for i in range(16): v[f'{i}.0'] = [l for q in ([p.get('animation')] if t != 'spider-unit' else [find(p, 'graphics_set.shadow_animation'), find(p, 'graphics_set.base_animation'), find(p, 'graphics_set.animation')]) for l in layers(q, turn=i / 16)]
+    elif t in ('asteroid', 'asteroid-chunk'):
+        for i, q in enumerate((find(p, 'graphics_set.variations') or [])[:4]): v[str(i)] = layers(q.get('color_texture'))
+    elif t == 'fish':
+        q = p.get('pictures'); v = {str(i): layers(q) if isinstance(q, dict) else layers(q[i]) for i in range(1 if isinstance(q, dict) else len(q))}
     elif t == 'spider-vehicle': v['0'] = layers(find(p, 'graphics_set.base_animation')) + layers(find(p, 'graphics_set.animation'), turn=0)
     elif t in ('ammo-turret', 'electric-turret', 'fluid-turret', 'turret', 'artillery-turret'):
         b = find(p, 'graphics_set.base_visualisation'); b = [q.get('animation') for q in b] if isinstance(b, list) else [b.get('animation')] if b else [p.get('base_picture'), p.get('integration')]
@@ -275,7 +281,7 @@ def variants(t, p):
 
 def job(a):
     t, name, p = a; out, seen = {}, {}
-    ppt = 32 if t in ROLL or t in ('car', 'unit') else PPT
+    ppt = 16 if t.startswith('segment') else 32 if t in ROLL or t in ('car', 'unit', 'spider-unit') else PPT
     try:
         for k, ls in variants(t, p).items():
             sig = json.dumps(ls, sort_keys=True)
@@ -412,7 +418,7 @@ def main():
     d = json.load(open(o.dump, encoding='utf8')); os.makedirs(o.out, exist_ok=True)
     for f in glob.glob(o.out + '/*.webp'): os.remove(f)
     jobs = [(t, n, p) for t, ps in d.items() if t not in SKIP for n, p in ps.items()
-            if isinstance(p, dict) and (t == 'optimized-decorative' or 'collision_box' in p or 'selection_box' in p) and 'stack_size' not in p]
+            if isinstance(p, dict) and (t in ('optimized-decorative', 'asteroid-chunk') or 'collision_box' in p or 'selection_box' in p) and 'stack_size' not in p]
     uc = d['utility-constants']['default']['chart']; bytype = uc.get('default_friendly_color_by_type', {}); default = color(uc.get('default_friendly_color')) or [0, 96, 145]
     ents, cols, bad = {}, {}, []
     for t, n, p in jobs:
@@ -448,6 +454,6 @@ def main():
     alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
     fl = {n: [[round(v / 255, 3) for v in color(p.get(k)) or [128, 128, 128]] for k in ('base_color', 'flow_color')] for n, p in d['fluid'].items()}
     sel = lambda p: [round(num(q), 2) for c in (p.get('selection_box') or p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)]
-    json.dump({'drawn': extra, 'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('tree', 'cliff', 'optimized-decorative', 'simple-entity') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
+    json.dump({'drawn': extra, 'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('cliff', 'optimized-decorative') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
     print(f'{len(ents)} things, {len(tiles)} ground types, {time.time() - t0:.0f} s')
 if __name__ == '__main__': main()

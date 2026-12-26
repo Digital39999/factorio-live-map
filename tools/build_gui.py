@@ -12,7 +12,7 @@ PIECES = {'frame': (0, 0), 'deep': (17, 0, 42, 8), 'shallow': (17, 0, 76, 8), 'd
           **{f'tech{n}{k}': (x, y) for n, y in (('can', 136), ('next', 153), ('no', 170), ('done', 187)) for k, x in (('', 296), ('on', 312), ('foot', 347), ('level', 381), ('range', 397))}}
 SLOTS = {'slot': (0, 424), 'slothover': (80, 424), 'slotbtn': (0, 736), 'slotbtnhover': (80, 736), 'slotbtnclick': (160, 736)}
 TILES = {'tileslot': (40, 40), 'tilerow': (278, 56), 'tiletech': (72, 100), 'tileplan': (400, 36)}
-SPRITES = ['close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
+SPRITES = ['starmap_platform_moving', 'starmap_platform_stopped', 'close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
            'side_menu_technology_icon', 'warning_icon', 'no_path_icon', 'destination_full_icon', 'play', 'recipe_arrow', 'questionmark', 'space_age_icon', 'search', 'list_view', 'side_menu_logistic_networks_icon', 'side_menu_alerts_config_icon', 'check_mark',
            'danger_icon', 'destroyed_icon', 'ammo_icon', 'fuel_icon', 'not_enough_repair_packs_icon', 'not_enough_construction_robots_icon', 'no_building_material_icon', 'no_storage_space_icon', 'no_platform_storage_space_icon', 'no_roboport_storage_space_icon', 'fluid_mixing_icon']
 WORDS = ['gui-electric-network', 'gui-train-state', 'gui-trains', 'gui-train', 'gui-train-wait-condition-description', 'gui-technology', 'gui-technology-queue', 'gui-technologies-list', 'gui-technology-preview',
@@ -49,7 +49,37 @@ def about(d, dump):
     lst = lambda v: v if isinstance(v, list) else []
     n4 = lambda v: f'{v:.4g}' if v < 10000 else f'{round(v):,}'
     out, desc = {'i': {}, 'e': {}, 'r': {}, 'f': {}}, {k: told(f) for k, f in (('i', 'item'), ('e', 'entity'), ('r', 'recipe'), ('f', 'fluid'))}
-    by, makes = {}, {}
+    by, makes, ammo = {}, {}, {}
+    q = f'{dump}/damage-type-locale.json'; dn = json.load(open(q, encoding='utf8'))['names'] if os.path.exists(q) else {}
+    kind = lambda t: (dn.get(t) or t).capitalize()
+    # damage hides a few levels deep: an action delivers a projectile, whose own action does the damage
+    LINKS = {'projectile': ('projectile', 'artillery-projectile'), 'stream': ('stream',), 'beam': ('beam',), 'entity_name': ('fire', 'smoke-with-trigger', 'sticker')}
+    def hits(v, out, far=0, times=1, seen=()):
+        if isinstance(v, list): [hits(q, out, far, times, seen) for q in v]
+        elif isinstance(v, dict):
+            far = max(far, num(v.get('radius'))) if v.get('type') == 'area' else far; times *= num(v.get('repeat_count'), 1) if 'action_delivery' in v or v.get('type') in ('direct', 'area') else 1
+            if v.get('type') == 'damage' and isinstance(v.get('damage'), dict) and num(v['damage'].get('amount')) > 0:
+                k = (v['damage'].get('type', 'physical'), far); out[k] = out.get(k, 0) + v['damage']['amount'] * times
+            for k, w in v.items():
+                if isinstance(w, (dict, list)) and k not in ('sound', 'animation', 'sprites'): hits(w, out, far, times, seen)
+                elif k in LINKS and isinstance(w, str) and w not in seen and (k != 'entity_name' or v.get('type') in ('create-fire', 'create-sticker', 'create-smoke')):
+                    for t in LINKS[k]:
+                        p = d.get(t, {}).get(w)
+                        if p: hits([p.get(q) for q in ('action', 'final_action', 'initial_action')], out, far, times, seen + (w,))
+        return out
+    def damage(v, by=1): return [[kind(t), n4(a * by) + (f' in a {f:.3g} tile radius' if f else '')] for (t, f), a in sorted(hits(v, {}).items(), key=lambda q: -q[1])][:8]
+    def resist(p):
+        l = [[kind(r['type']), ' / '.join(([n4(r['decrease'])] if num(r.get('decrease')) else []) + ([f"{r['percent']:.3g}%"] if num(r.get('percent')) else []))] for r in lst(p.get('resistances')) if num(r.get('decrease')) or num(r.get('percent'))]
+        return [['Resistances', l]] if l else []
+    def shoots(a):      # what a gun, a turret or an enemy does with every shot
+        R = []
+        if num(a.get('range')): R.append(['Range', n4(a['range'])])
+        if num(a.get('min_range')): R.append(['Minimum range', n4(a['min_range'])])
+        if num(a.get('cooldown')): R.append(['Shooting speed', f"{60 / a['cooldown']:.3g}/s"])
+        return R
+    ages = lambda t: f'{t / 3600:.3g} min' if t >= 3600 else f'{t / 60:.3g} s'
+    for n, p in d.get('ammo', {}).items():
+        if not p.get('hidden'): ammo.setdefault(p.get('ammo_category'), []).append(n)
     for t in ('assembling-machine', 'furnace', 'rocket-silo'):
         for n, p in d.get(t, {}).items():
             if not p.get('hidden'):
@@ -67,7 +97,35 @@ def about(d, dump):
             if 'stack_size' in p:
                 o = {'rows': [['Stack size', n4(p['stack_size'])]]}; add = lambda a, b: o['rows'].append([a, b])
                 if p.get('fuel_value'): add('Fuel value', unit(watts(p['fuel_value']), 'J'))
-                if p.get('spoil_ticks'): add('Spoils after', f"{round(p['spoil_ticks'] / 3600)} min" if p['spoil_ticks'] >= 3600 else f"{round(p['spoil_ticks'] / 60)} s")
+                if num(p.get('fuel_acceleration_multiplier'), 1) != 1: add('Vehicle acceleration', f"{p['fuel_acceleration_multiplier'] * 100:.4g}%")
+                if num(p.get('fuel_top_speed_multiplier'), 1) != 1: add('Vehicle top speed', f"{p['fuel_top_speed_multiplier'] * 100:.4g}%")
+                if p.get('spoil_ticks'): add('Spoils after', ages(p['spoil_ticks']))
+                sec = o['sec'] = []; q = p.get('ammo_type') or {}
+                if t == 'ammo':
+                    if num(p.get('magazine_size'), 1) > 1: add('Magazine size', n4(p['magazine_size']))
+                    l = damage(q); l and sec.append(['Damage', l])
+                if t == 'gun': o['rows'] += shoots(p.get('attack_parameters') or {}); o['ammo'] = [m for c in lst((p.get('attack_parameters') or {}).get('ammo_categories')) or [(p.get('attack_parameters') or {}).get('ammo_category')] for m in ammo.get(c, [])]
+                if t == 'capsule':
+                    a = (p.get('capsule_action') or {}).get('attack_parameters') or {}; o['rows'] += shoots(a); l = damage(a); l and sec.append(['Damage', l])
+                    heal = re.search(r'"amount": -([\d.]+)', json.dumps(a)); heal and add('Heals', heal[1])
+                if t == 'armor':
+                    if num(p.get('inventory_size_bonus')): add('Inventory size bonus', f"+{p['inventory_size_bonus']}")
+                    w = d.get('equipment-grid', {}).get(p.get('equipment_grid')); w and add('Equipment grid', f"{w['width']}×{w['height']}"); sec += resist(p)
+                if t == 'repair-tool' and num(p.get('speed')): add('Repair speed', n4(p['speed']))
+                if isinstance(p.get('plant_result'), str):
+                    w = d.get('plant', {}).get(p['plant_result']) or {}; o['grows'] = p['plant_result']; w.get('growth_ticks') and add('Grows in', ages(w['growth_ticks']))
+                w = next((v[p['place_as_equipment_result']] for k, v in d.items() if k.endswith('-equipment') and p.get('place_as_equipment_result') in v), None) if isinstance(p.get('place_as_equipment_result'), str) else None
+                if w:
+                    s = w.get('shape') or {}; s and add('Size', f"{s.get('width')}×{s.get('height')}"); e = w.get('energy_source') or {}
+                    if w.get('power'): add('Maximum energy output', unit(watts(w['power']), 'W'))
+                    if w.get('energy_consumption'): add('Energy consumption', unit(watts(w['energy_consumption']), 'W'))
+                    if num(w.get('max_shield_value')): add('Shield', n4(w['max_shield_value'])); add('Energy per shield point', unit(watts(w['energy_per_shield']), 'J'))
+                    if num(w.get('movement_bonus')): add('Movement speed', f"+{w['movement_bonus'] * 100:.3g}%")
+                    if num(w.get('robot_limit')): add('Robot limit', n4(w['robot_limit'])); add('Construction area', f"{num(w.get('construction_radius')) * 2:.4g}×{num(w.get('construction_radius')) * 2:.4g}")
+                    if e.get('buffer_capacity'): add('Energy capacity', unit(watts(e['buffer_capacity']), 'J'))
+                    if w.get('attack_parameters'): o['rows'] += shoots(w['attack_parameters']); l = damage(w['attack_parameters'], num(w['attack_parameters'].get('damage_modifier'), 1)); l and sec.append(['Damage', l])
+                if not sec: del o['sec']
+                if not o.get('ammo'): o.pop('ammo', 0)
                 if isinstance(p.get('spoil_result'), str): o['spoil'] = p['spoil_result']
                 for k, v in (p.get('effect') or {}).items():
                     if isinstance(v, (int, float)) and v: add({'consumption': 'Energy consumption'}.get(k, k.capitalize()), f'{v * 100:+.3g}%')
@@ -76,8 +134,8 @@ def about(d, dump):
                 if len(makes.get(('i', n), [])) > 1: o['more'] = [q for q in makes[('i', n)] if q != o['r']][:10]
                 if desc['i'].get(n): o['d'] = desc['i'][n]
                 out['i'][n] = o
-            elif 'collision_box' in p or 'selection_box' in p:
-                if t in ('tree', 'corpse', 'optimized-decorative', 'explosion', 'projectile', 'smoke-with-trigger'): continue
+            elif 'collision_box' in p or 'selection_box' in p or t == 'asteroid-chunk':
+                if t in ('corpse', 'optimized-decorative', 'explosion', 'projectile', 'smoke-with-trigger'): continue
                 R = []; add = lambda a, b: R.append([a, b]); has = lambda k: isinstance(p.get(k), (int, float)) and p[k]
                 if has('max_health') and t != 'resource': add('Health', n4(p['max_health']))
                 es = p.get('energy_source') or {}
@@ -104,19 +162,43 @@ def about(d, dump):
                 if has('maximum_wire_distance'): add('Wire reach', n4(p['maximum_wire_distance']))
                 if t == 'roboport': add('Logistic area', f"{num(p.get('logistics_radius')) * 2:.4g}×{num(p.get('logistics_radius')) * 2:.4g}"); add('Construction area', f"{num(p.get('construction_radius')) * 2:.4g}×{num(p.get('construction_radius')) * 2:.4g}")
                 a = p.get('attack_parameters') or (d['gun'].get(p.get('gun')) or {}).get('attack_parameters') or {}
-                if num(a.get('range')): add('Range', n4(a['range'])); a.get('cooldown') and add('Shooting speed', f"{60 / a['cooldown']:.3g}/s")
+                if num(a.get('range')): R += shoots(a)
+                if t in ('unit', 'spider-unit', 'segmented-unit', 'combat-robot', 'construction-robot', 'logistic-robot') and (has('movement_speed') or has('speed')): add('Speed', f"{(num(p.get('movement_speed')) or num(p.get('speed'))) * 216:.3g} km/h")
+                if has('healing_per_tick'): add('Health recovery', f"{p['healing_per_tick'] * 60:.3g}/s")
+                if p.get('max_energy') and 'robot' in t: add('Battery', unit(watts(p['max_energy']), 'J'))
+                if has('max_payload_size') and t == 'logistic-robot': add('Carries', n4(p['max_payload_size']))
+                if has('growth_ticks'): add('Grows in', ages(p['growth_ticks']))
+                m = p.get('minable') or {}
+                if t in ('resource', 'tree', 'plant', 'simple-entity', 'fish', 'asteroid-chunk') and num(m.get('mining_time')): add('Mining time', f"{m['mining_time']:.3g} s")
+                if t == 'resource' and num(m.get('fluid_amount')): add('Needs', f"{m['required_fluid'].replace('-', ' ')}, {m['fluid_amount']:.3g} for every 10")
                 if t in ('locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon', 'car') and has('weight'): add('Weight', n4(p['weight']))
                 if t in ('locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon') and has('max_speed'): add('Maximum speed', f"{p['max_speed'] * 216:.4g} km/h")
                 if t == 'radar': add('Long-range scanning', f"{num(p.get('max_distance_of_sector_revealed')) * 2 + 1:.0f}×{num(p.get('max_distance_of_sector_revealed')) * 2 + 1:.0f} chunks")
                 o = {'rows': R}
                 if t == 'lab': o['takes'] = lst(p.get('inputs'))
+                sec = resist(p); l = damage(a, num(a.get('damage_modifier'), 1)); l and sec.insert(0, ['Damage', l])
+                if t in ('land-mine', 'asteroid'): l = damage(p.get('action')); l and sec.insert(0, ['Damage', l])
+                if sec: o['sec'] = sec
+                l = [q for c in lst(a.get('ammo_categories')) or [a.get('ammo_category')] for q in ammo.get(c, [])] if 'turret' in t or t == 'artillery-wagon' else []
+                if l: o['ammo'] = l
+                if t in ('resource', 'tree', 'plant', 'simple-entity', 'fish', 'asteroid-chunk'):
+                    l = [[q['name'], q.get('amount') if q.get('amount') is not None else [q.get('amount_min', 0), q.get('amount_max', 0)], 'f' if q.get('type') == 'fluid' else 'i', num(q.get('probability'), 1)] for q in lst(m.get('results')) if isinstance(q, dict)] or ([[m['result'], num(m.get('count'), 1), 'i', 1]] if isinstance(m.get('result'), str) else [])
+                    if l: o['gives'] = l
                 if desc['e'].get(n): o['d'] = desc['e'][n]
-                if R or 'd' in o: out['e'].setdefault(n, o)
+                if len(o) > 1 or R: out['e'].setdefault(n, o)
     for n, p in d['fluid'].items():
         o = out['f'][n] = {'rows': [['Default temperature', f"{num(p.get('default_temperature')):.4g} °C"]]}
         if p.get('fuel_value'): o['rows'].append(['Fuel value', unit(watts(p['fuel_value']), 'J')])
         if best('f', n): o['r'] = best('f', n)
         if desc['f'].get(n): o['d'] = desc['f'][n]
+    PROPS = {'day-night-cycle': ('Day length', lambda v: ages(v)), 'solar-power': ('Solar power', lambda v: f'{v:.4g}%'), 'pressure': ('Pressure', lambda v: f'{v:.4g} hPa'), 'gravity': ('Gravity', lambda v: f'{v:.4g} m/s²'), 'magnetic-field': ('Magnetic field', lambda v: f'{v:.4g} T'), 'robot-energy-usage': ('Robot energy usage', lambda v: f'{v * 100:.4g}%')}
+    out['p'], base, dp = {}, {n: num(p.get('default_value')) for n, p in d.get('surface-property', {}).items()}, told('space-location')
+    for t in ('planet', 'space-location'):
+        for n, p in d.get(t, {}).items():
+            o = out['p'][n] = {'rows': []}; s = p.get('surface_properties') or {}
+            if t == 'planet': o['rows'] = [[a, f(num(s.get(k), base.get(k, 0)))] for k, (a, f) in PROPS.items() if k in s or k in base and k != 'robot-energy-usage']
+            if num(p.get('solar_power_in_space')): o['rows'].append(['Solar power in space', f"{p['solar_power_in_space']:.4g}%"])
+            if dp.get(n): o['d'] = dp[n]
     for n, t in desc['r'].items():
         if n in out['r']: out['r'][n]['d'] = t
     return out
@@ -183,6 +265,14 @@ def main():
                 done.add(k)
                 try: icons[k] = [*at.add(shot(p, 64)), 64]
                 except Exception as e: print('no icon for', n, e)
+    space = {'at': {}, 'ways': [[p['from'], p['to'], num(p.get('length'))] for p in d.get('space-connection', {}).values()]}
+    for t in ('planet', 'space-location'):
+        for n, p in d.get(t, {}).items():
+            if p.get('hidden') or not (p.get('starmap_icon') or p.get('starmap_icons') or p.get('icon')): continue
+            space['at'][n] = [num(p.get('distance')), num(p.get('orientation')), num(p.get('magnitude'), 1), 0 if p.get('draw_orbit') is False else 1]
+            icons['s:' + n] = [*at.add(shot({'icon': p.get('starmap_icon') or p.get('icon'), 'icons': p.get('starmap_icons'), 'icon_size': num(p.get('starmap_icon_size'), 512 if p.get('starmap_icon') else 64)}, 256)), 256]
+    s = us.get('starmap_star')
+    if s and space['at']: icons['s:star'] = [*at.add(shot({'icon': s['filename'], 'icon_size': num(s.get('size'), 512)}, 256)), 256]
     at.flush()
     for f in B.SAVES: f.result()
     names = {}
@@ -204,6 +294,7 @@ def main():
           'pollution': {'min': ps['min_to_show_per_chunk'], 'max': ps['expected_max_per_chunk'], 'colors': {n: c(p['chart_color']) for n, p in pol.items()}, 'on': {n: p.get('pollutant_type', 'pollution') for n, p in d.get('planet', {}).items()}},
           'lines': [color(v) for v in graph['line_colors']], 'turret': color(d['utility-constants']['default']['chart']['turret_range_color']),
           'logistic': list(load('__core__/graphics/visualization-logistic-radius.png').getpixel((5, 5))[:3]), 'construction': list(load('__core__/graphics/visualization-construction-radius.png').getpixel((5, 5))[:3])}
+    g['space'] = space
     g['supply'] = {n: num(p.get('supply_area_distance')) for n, p in d['electric-pole'].items()}
     json.dump(about(d, o.dump), open(o.out + '/about.json', 'w', encoding='utf8'), separators=(',', ':'), ensure_ascii=False)
     json.dump(g, open(o.out + '/gui.json', 'w', encoding='utf8'), separators=(',', ':')); print(f'{len(tech)} technologies, {len(icons)} more icons, the window skin and fonts')

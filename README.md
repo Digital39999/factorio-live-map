@@ -21,7 +21,8 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Alt mode** | Recipes, modules, chest and wagon contents, fluids in pipes, flow arrows, filters, ammo and science packs, placed where the game puts them. Press Alt while zoomed in. |
 | **Small things** | Fluid behind pipe and tank windows, combinator screens, display panel text, turrets that aim and the agricultural tower's crane. |
 | **Circuits** | Red and green wires, and the signals on them when you click a building. |
-| **Point at anything** | The panel from the game, on the right: health, speed, power use, recipe and where it is made, for buildings, items, fluids and technologies. Rest on a building for its status and contents. |
+| **Point at anything** | The panel from the game, on the right: health, damage, resistances, ammunition, power use, recipe and where it is made. For buildings, trees, ores, vehicles, enemies, robots, asteroids, items, fluids, technologies and planets. Rest on a building for its status and contents. On a phone, tap an icon in a window. |
+| **Space map** | Planets on their orbits, the routes between them and every platform, live. Click one to go there. |
 | **Click any building** | What it does, what is inside, its energy, fluids and signals. |
 | **Electric networks** | Power wires at every zoom, and the area the poles supply, each with its own switch. |
 | **Mods** | Buildings, items and technologies from your mods, and what mods draw while the game runs, like the lights of disco labs. |
