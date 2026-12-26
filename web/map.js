@@ -145,9 +145,9 @@ function want(cx, cy, limit = 32) {
   if (!c) chunks.set(k, c = {cx, cy, rev: -1})
   c.used = performance.now()
   if (c.raw && c.used < deadline) { unpack(c, JSON.parse(c.raw), c.next); c.raw = null }
-  if (!c.raw && c.rev !== rev && !c.busy && loading < limit) {
+  if (!c.raw && c.rev !== rev && !c.busy && !(c.hold > c.used) && loading < limit) {
     c.busy = true; loading++; const sf = surf
-    fetch(`/chunk/${sf}/${cx}/${cy}?v=${rev}`).then(r => r.json()).then(d => { if (sf === surf) unpack(c, d, rev) }).catch(() => {}).finally(() => { c.busy = false; loading-- })
+    fetch(`/chunk/${sf}/${cx}/${cy}?v=${rev}`).then(r => { if (!r.ok) throw 0; return r.json() }).then(d => { if (sf === surf) unpack(c, d, rev) }).catch(() => { c.hold = performance.now() + 3000 }).finally(() => { c.busy = false; loading-- })
   }
   return c.g ? c : null
 }
