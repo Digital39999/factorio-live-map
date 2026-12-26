@@ -550,7 +550,7 @@ function board() {
   ib.setAttribute('aria-pressed', info); const g = nums?.game, h = nums?.host, here = arr(g?.surfaces).find(s => s.i === surf), rows = [], own = []
   const add = (name, value, part, bad) => rows.push([name, value, part, bad])
   if (g) {
-    if (g.research) add('Research', `${nice(g.research)}${g.level > 1 ? ' ' + g.level : ''} ${Math.round(g.progress * 100)}%`, g.progress)
+    if (g.research) own.push(['Research', `${nice(g.research)}${g.level > 1 ? ' ' + g.level : ''} · ${Math.round(g.progress * 100)}%`, g.progress])
     if (here?.kills) add('Kills', big(here.kills))
     if (here?.pollution) add('Pollution', big(here.pollution))
     add('Played', span(g.played / 60))
