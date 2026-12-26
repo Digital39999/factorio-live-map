@@ -260,7 +260,7 @@ export async function start(M) {
   function drawProd(w) {
     const d = wins(['prod', M.surf(), pr.k, pr.p]), gr = wins(['pgraph', M.surf(), pr.k, pr.p]), min = pr.p < 9 && SPAN[pr.p - 1] / 60, kind = pr.k === 2 ? 'fluid' : pr.k === 1 ? undefined : 'entity', heads = pr.k === 3 ? [T('gui-kills', 'kills'), T('gui-kills', 'loses')] : pr.k === 5 ? ['Built', 'Removed'] : [T('gui-production', 'production'), T('gui-production', 'consumption')]
     const tabs = h('div', 'g-tabs', ...KINDS.map(([a, b], i) => btn('g-tab' + (pr.k === i + 1 ? ' on' : ''), () => { pr.k = i + 1; w.draw(w) }, a ? T(a, b) : b))), times = h('div', 'g-times', ...TIMES.map((t, i) => btn('g-btn' + (pr.p === i + 1 ? ' on' : ''), () => { pr.p = i + 1; w.draw(w) }, t)))
-    const cols = [0, 1].map(i => { const l = arr(d?.lists?.[i]).sort((a, b) => b[1] - a[1]), m = l[0]?.[1] || 1, c = h('canvas', 'g-graph'); chart(c, l, arr(gr)[i], 3600, pr.p)
+    const cols = [0, 1].map(i => { const l = arr(d?.lists?.[i]).sort((a, b) => b[1] - a[1]), m = l[0]?.[1] || 1, c = h('canvas', 'g-graph'); chart(c, l, arr(gr)[i], 1, pr.p)
       return h('div', 'g-shallow', h('div', 'g-pad', h('b', 'g-h2', heads[i]), pr.p < 9 ? c : ''), h('div', 'g-rows g-scroll', ...l.slice(0, 200).map(([n, v], j) => { const e = h('div', 'g-row', slot(n, undefined, kind ?? undefined), thin(v / m, rgb(G.lines[j % G.lines.length])), h('span', '', si(min ? v / min : v) + (min ? '/m' : ''))); e.title = `${name(n, ...(kind === 'entity' ? ['e', 'i'] : kind ? ['f'] : ['i', 'e']))}: ${Math.round(v).toLocaleString('en')}`; return e }))) })
     w.body.replaceChildren(tabs, h('div', 'g-shallow g-pad g-stack', times, d ? h('div', 'g-three two', ...cols) : h('div', 'g-pad dim', '…')))
   }
