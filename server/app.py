@@ -19,7 +19,9 @@ if not os.path.exists(ROOT + '/cache/sprites/sprites.json'): sys.exit('No graphi
 # How much of the game's time the map may use. Every command also runs on each player's own computer, so while people
 # play it stays at 0.2 % at most, and everything except player positions stops when the game itself falls behind.
 SHARE, SHARE_EMPTY = .002, .5
-ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-container', 'infinity-container', 'inserter', 'splitter', 'storage-tank', 'beacon'}
+ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-container', 'infinity-container', 'inserter', 'splitter', 'storage-tank', 'beacon',
+       'linked-container', 'lane-splitter', 'loader', 'loader-1x1', 'lab', 'pipe', 'infinity-pipe', 'pump', 'valve', 'boiler', 'generator', 'fusion-reactor', 'fusion-generator', 'offshore-pump', 'thruster',
+       'mining-drill', 'ammo-turret', 'artillery-turret', 'fluid-turret', 'display-panel', 'straight-rail'}
 # EXTRAS=off switches off alt mode for everybody; the game is then never asked for it
 EXTRAS = (os.environ.get('EXTRAS') or 'on').strip().lower() not in ('off', '0', 'false', 'no')
 MAX_VIEWERS = 200
@@ -141,7 +143,7 @@ class World:
             x0, y0 = int(np.floor(e[1] + b[0] + .2)), int(np.floor(e[2] + b[1] + .2)); x1, y1 = int(np.ceil(e[1] + b[2] - .2)), int(np.ceil(e[2] + b[3] - .2))
             boxes.append((x0, y0, max(x1, x0 + 1), max(y1, y0 + 1), c, .4 if s.sp['types'].get(name) == 'tree' else 1))
         for known, kinds in ((s.alts, ALT),):
-            cells = {(key[0], int(e[1] // 16), int(e[2] // 16)) for e in d['e'] or [] if not e[5] and s.sp['types'].get(n[e[0]]) in kinds}
+            cells = {(key[0], int(e[1] // 16), int(e[2] // 16)) for e in d['e'] or [] if s.sp['types'].get(n[e[0]]) in kinds}
             known.difference_update({(key[0], key[1] * 2 + a, key[2] * 2 + b) for a in (0, 1) for b in (0, 1)} - cells); known |= cells
         kinds = [(s.sp['types'].get(n[e[0]]), e) for e in d['e'] or [] if not e[5]]
         s.marks[key] = ([[n[e[0]], e[1], e[2], e[3]] for t, e in kinds if t in TURRETS or t == 'roboport'], [(e[1], e[2]) for t, e in kinds if t == 'electric-pole'])

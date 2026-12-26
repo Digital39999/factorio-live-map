@@ -218,7 +218,7 @@ function things(c) {
   c.m ??= {}
   for (const k in c.m) if (!ls[k]) c.m[k].runs = []
   for (const k in ls) upload(c.m[k] ??= mesh(), ls[k], gl.STATIC_DRAW)
-  c.d = null      // it is all on the graphics card now
+  c.alt = plan(c); c.d = null      // it is all on the graphics card now
 }
 function drop(c) { for (const m of [c.ground, c.wire, ...Object.values(c.m ?? {})]) if (m) { gl.deleteBuffer(m.b); gl.deleteVertexArray(m.vao) } }
 
@@ -272,18 +272,57 @@ addEventListener('keydown', e => { if (e.key !== 'Alt') alone = false; else { e.
 addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); if (alone && extras) setAlt(!altOn); alone = false } })
 addEventListener('blur', () => alone = false); addEventListener('pointerdown', () => alone = false)
 const ALTZ = 6, altSeen = () => altOn && extras && cam.z >= ALTZ      // further out the icons would be specks
-function overlay(l, bx, by, X0, Y0, X1, Y1) {
-  const icon = (n, x, y, z) => { const s = S.items[n]; if (!s) return; const o = Math.max(.03, z * .04); for (const [a, b] of [[-o, 0], [o, 0], [0, -o], [0, o]]) l.add(x - z / 2 + a, y - z / 2 + b, z, z, s[1], s[2], 64, 64, 0, 0, 0, .5, s[0] + ITEMS); l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, 1, 1, 1, 1, s[0] + ITEMS) }      // a thin dark edge, so it stands out on anything
-  const big = 1.1 * Math.min(1.6, Math.max(1, 12 / cam.z))      // a little larger from far away
-  for (const [k, es] of alts) {
-    const [cx, cy] = es.at; if (cx * 16 > X1 + 2 || cx * 16 + 16 < X0 - 2 || cy * 16 > Y1 + 2 || cy * 16 + 16 < Y0 - 2) continue
-    for (const [x, y, kind, ...n] of es) {
-      const X = x - bx, Y = y - by
-      if (kind === 0) icon(n[0], X, Y - .1, big)
-      else if (kind === 3) n.forEach((q, i) => icon(q, X + (i - (n.length - 1) / 2) * .54, Y + 1, .44))
-      else { const c = n.length > 1 ? 2 : 1, z = c > 1 ? .37 : .54; n.forEach((q, i) => icon(q, X + (c > 1 ? (i % 2 - .5) * .5 : 0), Y + (n.length > 2 ? ((i >> 1) - .5) * .5 : 0), z)) }
+// What a chunk's buildings mean for alt mode, worked out once: what stands where, pipe shapes, and arrows that never change
+const TURN = [[1, 0, 0, 1], [0, -1, 1, 0], [-1, 0, 0, -1], [0, 1, -1, 0]], COMB = {'arithmetic-combinator': 1, 'decider-combinator': 1, 'selector-combinator': 1}
+function plan(c) {
+  const o = {at: new Map(), pipe: new Map(), arrows: []}, d = c.d
+  for (const [i, x, y, r, m] of Array.isArray(d.e) ? d.e : []) {
+    const n = d.n[i], e = S.ents[n], q = (r >> 2) & 3, [A, B, C, D] = TURN[q]; o.at.set(K(x, y), [n, q])
+    if (e?.t === 'pipe' || e?.t === 'infinity-pipe') o.pipe.set(K(Math.floor(x), Math.floor(y)), m)
+    else if (e?.a?.o) { const [X, Y] = e.a.o, side = Math.abs(X) > Math.abs(Y) ? [Math.sign(X), 0] : [0, Math.sign(Y)], u = X - side[0] * .33, v = Y - side[1] * .33; o.arrows.push([x + A * u + B * v, y + C * u + D * v, `>${(q + (side[1] < 0 ? 0 : side[0] > 0 ? 1 : side[1] > 0 ? 2 : 3)) & 3}`]) }
+    else if (COMB[e?.t]) for (const v of [-.75, .75]) o.arrows.push([x + B * v, y + D * v, `>${q}`])
+  }
+  return o
+}
+const planAt = (x, y) => chunks.get(K(Math.floor(x / 32), Math.floor(y / 32)))?.alt
+// The game marks every bend, end and junction of a pipe, and every second straight piece that has straight pieces on both sides
+const shape = (x, y) => planAt(x, y)?.pipe.get(K(x, y)), straight = m => m === 5 || m === 10
+function dropAt(x, y, m) {
+  if (!straight(m)) return true; if ((x + y) & 1) return false
+  return m === 5 ? straight(shape(x, y - 1)) && straight(shape(x, y + 1)) : straight(shape(x - 1, y)) && straight(shape(x + 1, y))
+}
+const ICON = .94, INV = {crafter: '4', lab: '3', packs: '2', beacon: '1', drill: '2'}
+function overlay(l, bx, by, X0, Y0, X1, Y1, trains) {
+  const pic = (n, x, y, z, g = 1, a = 1) => { const s = S.items['d:' + n] ?? S.items[n]; if (s) l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, g, g, g, a, s[0] + ITEMS) }
+  const icon = (n, x, y, z) => { z *= ICON; if (z * cam.z > 9) { const o = Math.max(.03, z * .04); for (const [a, b] of [[-o, 0], [o, 0], [0, -o], [0, o]]) pic(n, x + a, y + b, z, 0, .5) } pic(n, x, y, z) }      // a thin dark edge, so it stands out on anything
+  const many = (n, x, y, m) => { if (n.length === 1) return icon(n[0], x, y, m[0]); const w = m[1] / 2; n.forEach((q, i) => icon(q, x + (i % 2 - .5) * w, y + (n.length > 2 ? ((i >> 1) - .5) * w : 0), w)) }
+  const rows = (n, x, y, g, w) => {     // icons in the order of their slots, empty ones leave a gap
+    const [z, sep, sx, sy, max, up] = g, W = Math.min(n.length, max || w), last = n.findLastIndex(q => q), H = Math.floor(last / W) + 1, k = z * sep
+    n.forEach((q, i) => { if (q) icon(q, x + sx + (i % W - (W - 1) / 2) * k, y + sy + (H > 1 ? up * (H - 1) : 0) + Math.floor(i / W) * k, z) })
+  }
+  for (let cy = Math.floor(Y0 / 32); cy <= Math.floor(Y1 / 32); cy++) for (let cx = Math.floor(X0 / 32); cx <= Math.floor(X1 / 32); cx++) for (const [x, y, n] of chunks.get(K(cx, cy))?.alt?.arrows ?? []) pic(n, x - bx, y - by, 1)
+  const wagons = new Map()
+  for (const es of alts.values()) {
+    const [cx, cy] = es.at; for (const e of es) if (e[2] === 7) wagons.set(e[0], e)
+    if (cx * 16 > X1 + 5 || cx * 16 + 16 < X0 - 5 || cy * 16 > Y1 + 5 || cy * 16 + 16 < Y0 - 5) continue
+    for (const e of es) {
+      const [x, y, kind, ...n] = e, X = x - bx, Y = y - by; if (kind === 7) continue
+      if (kind === 5) {
+        const now = performance.now(); if (!e.drops || now > e.until) { e.until = now + 2000; e.drops = []; for (const i of n.slice(1)) { const u = x + i % 16, v = y + (i >> 4), m = shape(u, v); if (m !== undefined && dropAt(u, v, m)) e.drops.push([u + .5, v + .5]) } }
+        for (const [u, v] of e.drops) icon(n[0], u - bx, v - by, .5); continue
+      }
+      if (kind === 4) { for (let i = 0; i < n.length; i += 5) { const [f, u, v, d, way] = n.slice(i, i + 5), k = way ? .45 : .55, dx = [0, 1, 0, -1][d], dy = [-1, 0, 1, 0][d]; if (f) icon(f, u - bx, v - by, .5); pic(way === 2 ? `=${d}` : `~${way ? d : (d + 2) & 3}`, u - bx + dx * k, v - by + dy * k, 1) } continue }
+      const [name, q] = planAt(x, y)?.at.get(K(x, y)) ?? [], b = S.ents[name], a = b?.a ?? {}, m = a.m ?? [1, 1, 0, 0]
+      if (!b) continue
+      if (kind === 6) {
+        const [A, B, C, D] = TURN[q], one = b.t === 'lane-splitter' ? .25 : .5, put = (n, u, v, z) => z ? icon(n, X + A * u + B * v, Y + C * u + D * v, z) : pic(n, X + A * u + B * v, Y + C * u + D * v, 1), side = s => s === 'left' ? -one : one
+        if (n[1] !== 'none') put(`>${q}`, side(n[1]), .26); if (n[2] !== 'none') n[0] ? put(n[0], side(n[2]), 0, m[0]) : put(`>${q}`, side(n[2]), -.26); else if (n[0]) put(n[0], 0, 0, m[0])
+      } else if (kind === 3) rows(n, X, Y, a.i?.[b.t === 'lab' ? INV.lab : b.t === 'beacon' ? INV.beacon : b.t === 'mining-drill' ? INV.drill : INV.crafter] ?? [.5, 1.1, 0, .7, 0, -.1], a.w ?? 4)
+      else if (kind === 8) rows(n, X, Y, a.i?.[INV.packs] ?? [.5, 1.1, 0, 0, 0, -.1], a.w ?? 4)
+      else if (!a.h || kind) many(n, X + m[2], Y + m[3], m)
     }
   }
+  if (wagons.size) for (const v of trains) { const e = v.s === surf && wagons.get(v.u), m = S.ents[v.n]?.a?.m ?? [1, 1, 0, 0]; if (e) many(e.slice(3), v.x - bx + m[2], v.y - by + m[3], m) }
 }
 // ---- windows and overlays (web/windows.js): the map only draws the shapes they hand over ----
 let X = null; const shapes = {fill: mesh(), v: -1, lines: []}
@@ -483,7 +522,7 @@ function frame(now) {
       if (q.s !== surf || q.v || !man) continue; const d = (q.d >> 1) & 7, p = get(man, q.move ? `r${d}.${Math.floor(now / 45) % 11}` : `i${d}`); if (!p) continue
       if (p.s) put(dl[1], p.s, q.x - bx, q.y - by, .5); if (p.b) put(dl[1], p.b, q.x - bx, q.y - by); if (p.m) put(dl[1], p.m, q.x - bx, q.y - by, 1, q.c)
     }
-    if (altSeen()) overlay(dl[2], bx, by, X0, Y0, X1, Y1)
+    if (altSeen()) overlay(dl[2], bx, by, X0, Y0, X1, Y1, st.trains)
     dyn.forEach((m, i) => upload(m, dl[i], gl.STREAM_DRAW))
     pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); pass(L.belt); pass(L.flat); pass(L.shadow); pass(L.obj); draw(dyn[1], sx(bx), sy(by)); pass(L.top); pass(L.up); draw(dyn[2], sx(bx), sy(by))
     cables(vis, W, H, Z, sx, sy)

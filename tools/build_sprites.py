@@ -183,16 +183,16 @@ def variants(t, p):
             a = q.get('pictures')
             v[o] = layers(q.get('pictures_lower'), frame=0) + (layers(a[0]) if isinstance(a, list) and a else layers(a, frame=0))
     elif t == 'inserter':
-        px, py = xy(p.get('pickup_position'))
+        px, py = xy(p.get('pickup_position')); k = num(p.get('starting_distance'), .7) / max(math.hypot(px, py), .1); px, py = px * k, py * k      # where the hand waits
         for d in range(4):
             x, y = px, py
             for _ in range(d): x, y = -y, x
             # two parts of the same length with a raised elbow, waiting above the pickup spot; seen from the south, higher is further up
-            part = num(p.get('hand_size'), .75); up = .6 * math.sqrt(max(0, part ** 2 - (math.hypot(x, y) / 2) ** 2)); ex, ey = x / 2, y / 2 - up; arm = []
+            y -= .08; part = num(p.get('hand_size'), .75); up = .6 * math.sqrt(max(0, part ** 2 - (math.hypot(x, y) / 2) ** 2)); ex, ey = x / 2, y / 2 - up; arm = []
             for pic, x0, y0, x1, y1, least in (('hand_base_picture', 0, 0, ex, ey, .2), ('hand_open_picture', ex, ey, x, y, .45)):
                 a = math.atan2(x1 - x0, y0 - y1); ln = max(least, math.hypot(x1 - x0, y1 - y0))
                 for l in layers(p.get(pic)): arm.append({**l, 'sx': x1 - math.sin(a) * ln / 2, 'sy': y1 + math.cos(a) * ln / 2, 'a': math.degrees(a), 'st': ln / max(l['h'] * l['k'] / 32, .01)})
-            v[str(d)] = layers(p.get('platform_picture'), d); v[f'{d}t'] = arm
+            v[str(d)] = layers(p.get('platform_picture'), (d + 2) % 4); v[f'{d}t'] = arm
     elif t == 'resource':
         s = p.get('stages') or {}; q = s.get('sheet') or s
         b = (q.get('layers') or [q])[0]; st = int(num(b.get('frame_count'), 1)); vc = int(num(b.get('variation_count'), 1))
@@ -238,6 +238,7 @@ def variants(t, p):
                 ls += layers(p.get('structure_patch'), d)
             if t == 'fusion-generator': ls += layers(find(p, f'graphics_set.{DN[d]}_graphics_set.animation'))
             elif t == 'beacon': ls += [l for g in find(p, 'graphics_set.animation_list') or [] if g.get('always_draw') for l in layers(g.get('animation'))]
+            elif t in ('cargo-landing-pad', 'space-platform-hub'): ls += layers(find(p, 'graphics_set.picture'), d) + layers(find(p, 'graphics_set.animation'), d) + [l for g in find(p, 'cargo_station_parameters.giga_hatch_definitions') or [] for k in ('hatch_graphics_back', 'hatch_graphics_front') for l in layers(g.get(k), d, frame=0)]      # the building, its dish, and the closed hatch
             else: ls += layers(main, d)
             for w in find(p, 'graphics_set.working_visualisations') or []:
                 if isinstance(w, dict) and w.get('always_draw') and w.get('apply_tint') != 'status' and not w.get('draw_as_light'):
@@ -319,6 +320,16 @@ def icon(p):      # 64 x 64, from one picture or several on top of each other
             im = Image.merge('RGBA', [b.point(lambda v, q=q: int(v * min(q, 1))) for b, q in zip(im.split(), c)])
         sx, sy = xy(l.get('shift')); at = Image.new('RGBA', (64, 64)); at.paste(im, (round(32 + sx * 2 - w / 2), round(32 + sy * 2 - w / 2))); out.alpha_composite(at)
     return out
+def altspec(p):      # where the game puts this building's alt mode icons: m main icon, i rows of icons by inventory, o where a drill drops
+    q, a = p.get('icon_draw_specification') or {}, {}
+    if q: a['m'] = [num(q.get('scale'), 1), num(q.get('scale_for_many'), 1), *xy(q.get('shift'))]
+    if p.get('show_recipe_icon') is False or p.get('show_fluid_icon') is False: a['h'] = 1
+    if xy(p.get('vector_to_place_result')) != (0, 0): a['o'] = xy(p['vector_to_place_result'])
+    b, l = p.get('selection_box'), p.get('icons_positioning')
+    if isinstance(b, list) and len(b) > 1: a['w'] = max(1, int((xy(b[1])[0] - xy(b[0])[0]) / .75 + .01))
+    if isinstance(l, list): a['i'] = {str(g['inventory_index']): [num(g.get('scale'), .5), num(g.get('separation_multiplier'), 1.1), *(xy(g['shift']) if 'shift' in g else (0, .7)), num(g.get('max_icons_per_row')), num(g.get('multi_row_initial_height_modifier'), -.1)] for g in l if isinstance(g, dict) and 'inventory_index' in g}
+    return a if a.keys() - {'w'} or p.get('type') in ('assembling-machine', 'furnace', 'lab', 'beacon') else None
+
 def items(d, out):      # items, plus "r:" recipes and "f:" fluids for alt mode
     at, got = Atlas(out, 'i'), {}
     for t, ps in d.items():
@@ -326,12 +337,19 @@ def items(d, out):      # items, plus "r:" recipes and "f:" fluids for alt mode
             if isinstance(p, dict) and 'stack_size' in p and (p.get('icon') or p.get('icons')):
                 try: got[n] = [*at.add(icon(p))]
                 except Exception as e: print('no icon for', n, e)
+                if p.get('dark_background_icon') or p.get('dark_background_icons'):      # coal: a lighter picture for alt mode
+                    got['d:' + n] = [*at.add(icon({**p, 'icon': p.get('dark_background_icon'), 'icons': p.get('dark_background_icons'), 'icon_size': p.get('dark_background_icon_size', p.get('icon_size', 64))}))]
     for n, p in d.get('fluid', {}).items(): got['f:' + n] = [*at.add(icon(p))]
     for n, p in d.get('recipe', {}).items():
         if p.get('icon') or p.get('icons'): got['r:' + n] = [*at.add(icon(p))]; continue
         rs = [q for q in p.get('results') or [] if isinstance(q, dict)]; m = p.get('main_product') or (rs[0].get('name') if rs else n)
         k = got.get(m) or got.get(f'f:{m}') or got.get(n)
         if k: got['r:' + n] = k
+    for n, p in d.get('virtual-signal', {}).items():
+        if p.get('icon') or p.get('icons'): got['s:' + n] = [*at.add(icon(p))]
+    for k, f in (('>', 'indication-arrow'), ('~', 'fluid-indication-arrow'), ('=', 'fluid-indication-arrow-both-ways')):     # one for each direction
+        a, c = load(f'__core__/graphics/arrows/{f}.png'), Image.new('RGBA', (64, 64)); c.paste(a, ((64 - a.width) // 2, (64 - a.height) // 2))
+        for q in range(4): got[f'{k}{q}'] = [*at.add(c.rotate(-90 * q))]
     at.flush(); return got
 
 def main():
@@ -363,6 +381,8 @@ def main():
             if t == 'electric-pole': e['wp'] = [xy(c['wire'].get('copper')) for c in d[t][n]['connection_points']]
             if t == 'optimized-decorative' and d[t][n].get('render_layer') == 'decals': e['flat'] = 1
             if isinstance(d[t][n].get('speed'), (int, float)): e['sp'] = d[t][n]['speed']
+            a = altspec(d[t][n])
+            if a: e['a'] = a
             for k, parts in out.items():
                 e['v'][k] = parts if isinstance(parts, str) else {a: [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(q, 3) for q in b[:4]]] for a, b in parts.items()}
         at.flush()

@@ -18,7 +18,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Players** | In their own colour, with their name. Click one to follow. |
 | **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
-| **Alt mode** | Recipes, chest contents, filters and modules, like in the game. Press Alt while zoomed in. |
+| **Alt mode** | Recipes, modules, chest and wagon contents, fluids in pipes, flow arrows, filters, ammo and science packs, placed where the game puts them. Press Alt while zoomed in. |
 | **The game's own windows** | Electric network, technologies, trains and space platforms, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |

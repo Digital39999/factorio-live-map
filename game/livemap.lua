@@ -282,7 +282,9 @@ function M.add_commands()
     local s, x, y, p = q:match("^(%d+) (-?%d+) (-?%d+) (%d+)$")
     reply(chunk(game.surfaces[tonumber(s)], tonumber(x), tonumber(y), tonumber(p)))
   end)
-  -- alt mode, in squares of 16 x 16 tiles, one line each: x, y, kind, then names. Kinds: 0 recipe, 1 contents, 2 filter, 3 modules
+  -- alt mode, in squares of 16 x 16 tiles, one line each: x, y, kind, then names. Kinds: 0 main icon, 1 contents, 2 filters,
+  -- 3 modules and 8 science packs by slot, 4 pipe connections (name, x, y, direction, flow), 5 all pipes with one fluid (corner x, y, then steps),
+  -- 6 splitter (filter, input side, output side), 7 a wagon (its number instead of x)
   local INV = defines.inventory
   local function top(inv, n)
     local l, o = inv and inv.get_contents() or {}, {}
@@ -290,38 +292,94 @@ function M.add_commands()
     for i = 1, math.min(n, #l) do o[i] = l[i].name end
     return o
   end
+  local function slots(inv)
+    if not inv or inv.is_empty() then return {} end
+    local o = {}; for i = 1, #inv do local q = inv[i]; o[i] = q.valid_for_read and q.name or "" end
+    return o
+  end
+  local function plain(f) while type(f) == "table" or type(f) == "userdata" do f = f.name end; return f end
   local function filters(e, n)
     local o = {}
-    for i = 1, math.min(e.filter_slot_count or 0, n) do local f = e.get_filter(i); f = f and (f.name or f); if type(f) == "table" then f = f.name end; if f then o[#o + 1] = f end end
+    for i = 1, math.min(e.filter_slot_count or 0, n) do local f = plain(e.get_filter(i)); if f then o[#o + 1] = f end end
     return o
   end
   local function machine(e)
-    local r = e.get_recipe(); if not r and e.type == "furnace" then r = e.previous_recipe; r = r and r.name end
-    if r then return 0, {"r:" .. (type(r) == "string" and r or type(r.name) == "string" and r.name or r.name.name)} end
+    local r = plain(e.get_recipe()); if not r and e.type == "furnace" then r = plain(e.previous_recipe) end
+    if r then return 0, {"r:" .. r} end
   end
   local function chest(e) return 1, top(e.get_inventory(INV.chest), 4) end
+  local function split(e)
+    local f, i, o = plain(e.splitter_filter), e.splitter_input_priority, e.splitter_output_priority
+    if f or i ~= "none" or o ~= "none" then return 6, {f or "", i, o} end
+  end
+  local function loader(e) return 2, filters(e, 4) end
+  local function ammo(e)
+    local inv = e.get_inventory(e.type == "artillery-turret" and INV.artillery_turret_ammo or INV.turret_ammo)
+    for i = 1, #inv do if inv[i].valid_for_read then return 0, {inv[i].name} end end
+  end
+  local hidden = {}      -- connections the game itself never marks, by building
+  local WAY = {input = 0, output = 1}
+  local function joints(e)
+    local o, craft, bare, n = {}, e.type == "assembling-machine" or e.type == "furnace", e.type == "pump" or e.type == "valve", e.name
+    for i = 1, e.fluids_count do
+      local f = not bare and (e.get_fluid(i) or e.get_fluid_filter(i))
+      if f or not craft then
+        for k, c in pairs(e.get_fluid_box_pipe_connections(i) or {}) do
+          if hidden[n] and hidden[n][i .. "," .. k] == nil or not hidden[n] then
+            hidden[n] = hidden[n] or {}
+            hidden[n][i .. "," .. k] = try(function() local b = e.get_fluid_box_prototype(i); return b.pipe_connections[k].hide_connection_info end) or false
+          end
+          if not hidden[n][i .. "," .. k] and c.target_position then
+            local p, q = c.position, c.target_position
+            local d = math.abs(q.x - p.x) > math.abs(q.y - p.y) and (q.x > p.x and 1 or 3) or q.y > p.y and 2 or 0
+            o[#o + 1] = '"' .. (f and "f:" .. f.name or "") .. '",' .. r2(p.x) .. "," .. r2(p.y) .. "," .. d .. "," .. (WAY[c.flow_direction] or 2)
+          end
+        end
+      end
+    end
+    return o
+  end
   local ALT = {["assembling-machine"] = machine, ["furnace"] = machine, ["rocket-silo"] = machine, ["container"] = chest, ["logistic-container"] = chest,
-    ["infinity-container"] = chest, ["inserter"] = function(e) if e.use_filters then return 2, filters(e, 4) end end,
-    ["splitter"] = function(e) local f = e.splitter_filter; if f then return 2, {type(f.name) == "string" and f.name or f.name.name} end end,
+    ["infinity-container"] = chest, ["linked-container"] = chest, ["inserter"] = function(e) if e.use_filters then return 2, filters(e, 4) end end,
+    ["splitter"] = split, ["lane-splitter"] = split, ["loader"] = loader, ["loader-1x1"] = loader, ["ammo-turret"] = ammo, ["artillery-turret"] = ammo,
     ["storage-tank"] = function(e) local f = e.get_fluid(1); if f then return 0, {"f:" .. f.name} end end,
-    ["beacon"] = function(e) return 1, top(e.get_module_inventory(), 2) end}
-  local KINDS = {}; for k in pairs(ALT) do KINDS[#KINDS + 1] = k end
+    ["beacon"] = function(e) return 3, slots(e.get_module_inventory()) end, ["lab"] = function(e) return 8, slots(e.get_inventory(INV.lab_input)) end,
+    ["display-panel"] = function(e) local i = e.display_panel_icon; if i and i.name then return 0, {(i.type == "fluid" and "f:" or i.type == "virtual" and "s:" or "") .. i.name} end end,
+    ["cargo-wagon"] = function(e) return 7, top(e.get_inventory(INV.cargo_wagon), 4) end,
+    ["artillery-wagon"] = function(e) return 7, top(e.get_inventory(INV.artillery_wagon_ammo), 1) end,
+    ["fluid-wagon"] = function(e) local f = e.get_fluid(1); if f then return 7, {"f:" .. f.name} end end}
+  local JOINTS, MODULES = {}, {["assembling-machine"] = true, ["furnace"] = true, ["rocket-silo"] = true, ["lab"] = true, ["mining-drill"] = true}
+  for _, t in pairs{"assembling-machine","furnace","pump","valve","boiler","generator","fusion-reactor","fusion-generator","offshore-pump","thruster","fluid-turret","mining-drill"} do JOINTS[t] = true end
+  local GHOST = {["assembling-machine"] = machine, ["inserter"] = ALT.inserter, ["splitter"] = split}
+  local KINDS, seen = {"pipe", "infinity-pipe", "entity-ghost"}, {}
+  for _, l in pairs{ALT, JOINTS, MODULES} do for k in pairs(l) do if not seen[k] then seen[k] = true; KINDS[#KINDS + 1] = k end end end
+  local function describe(e, p, ty, o)
+    local at = "[" .. r2(p.x) .. "," .. r2(p.y) .. ","
+    local look = ALT[ty]; if ty == "entity-ghost" then look = GHOST[e.ghost_type] end
+    if look then
+      local kind, names = look(e)
+      if names and #names > 0 then o[#o + 1] = (kind == 7 and "[" .. e.unit_number .. ",0," or at) .. kind .. ',"' .. table.concat(names, '","') .. '"]' end
+    end
+    if MODULES[ty] then local m = slots(e.get_module_inventory()); if #m > 0 then o[#o + 1] = at .. '3,"' .. table.concat(m, '","') .. '"]' end end
+    if JOINTS[ty] and e.fluids_count > 0 then local j = joints(e); if #j > 0 then o[#o + 1] = at .. "4," .. table.concat(j, ",") .. "]" end end
+  end
   command("lm_alt", function(q)
     local s, rest = q:match("^(%d+)(.*)$"); s = game.surfaces[tonumber(s)]
     local lines = {}
     for x, y in rest:gmatch(" (-?%d+) (-?%d+)") do
-      x, y = x * 16, y * 16; local o = {}
+      x, y = x * 16, y * 16; local o, pipes = {}, {}
       if s and game.forces.player.is_chunk_charted(s, {math.floor(x / 32), math.floor(y / 32)}) then
         for _, e in pairs(s.find_entities_filtered{area = {{x, y}, {x + 16, y + 16}}, type = KINDS, force = "player"}) do
-          local p = e.position
+          local p, ty = e.position, e.type
           if p.x >= x and p.x < x + 16 and p.y >= y and p.y < y + 16 then
-            local ok, kind, names = pcall(ALT[e.type], e)
-            if ok and names and #names > 0 then o[#o + 1] = "[" .. r2(p.x) .. "," .. r2(p.y) .. "," .. kind .. ',"' .. table.concat(names, '","') .. '"]' end
-            local inv = kind == 0 and try(function() return e.get_module_inventory() end); local m = inv and top(inv, 4) or {}
-            if #m > 0 then o[#o + 1] = "[" .. r2(p.x) .. "," .. r2(p.y) .. ',3,"' .. table.concat(m, '","') .. '"]' end
+            if ty == "pipe" or ty == "infinity-pipe" then
+              local f = e.get_fluid(1)
+              if f then local l = pipes[f.name]; if not l then l = {}; pipes[f.name] = l end; l[#l + 1] = math.floor(p.x) - x + 16 * (math.floor(p.y) - y) end
+            else pcall(describe, e, p, ty, o) end
           end
         end
       end
+      for n, l in pairs(pipes) do o[#o + 1] = "[" .. x .. "," .. y .. ',5,"f:' .. n .. '",' .. table.concat(l, ",") .. "]" end
       lines[#lines + 1] = "[" .. table.concat(o, ",") .. "]"
     end
     rcon.print(table.concat(lines, "\n"))
