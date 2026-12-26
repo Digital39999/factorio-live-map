@@ -14,7 +14,7 @@ services:
     volumes:
       - ${FACTORIO_DATA:-./data}:/factorio
     environment:
-      TZ: Europe/Zagreb
+      TZ: "${TZ:-UTC}"
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"
       LOAD_LATEST_SAVE: "true"
@@ -24,8 +24,7 @@ services:
       RCON_PORT: "27015"
 
   map:
-    build: .
-    image: factorio-live-map
+    image: ghcr.io/digital39999/factorio-live-map:latest
     container_name: factorio-map
     restart: unless-stopped
     depends_on: [factorio]
@@ -46,8 +45,7 @@ services:
 
   # Runs only when asked: docker compose run --rm patch
   patch:
-    build: .
-    image: factorio-live-map
+    image: ghcr.io/digital39999/factorio-live-map:latest
     profiles: [tools]
     volumes:
       - ${FACTORIO_DATA:-./data}/saves:/saves

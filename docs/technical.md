@@ -23,7 +23,7 @@
 
 ## What it costs the game
 
-Factorio runs every command on the server and on each player's own computer, so a slow one is felt by everybody. Each command therefore reports how long it really took, and the map waits long enough afterwards to stay under 0.2% of the game's time while people play. Player positions are the only thing that does not wait; they take about 0.05 ms. If the game drops below 54 updates a second, everything else stops until it has recovered. The number of people looking at the map makes no difference to this limit.
+Factorio runs every command on the server and on each player's own computer, so a slow one is felt by everybody. Each command therefore reports how long it really took, and the map waits long enough afterwards to stay under 0.5% of the game's time while people play. Player positions are the only thing that does not wait; they take about 0.05 ms. If the game drops below 54 updates a second, everything else stops until it has recovered. The number of people looking at the map makes no difference to this limit.
 
 With nobody online Factorio pauses itself (`auto_pause`), but every command still moves the paused world one step. So the map asks each thing once, keeps the answers, and only checks every 10 seconds whether somebody has joined, or sooner if Factorio gets busier.
 

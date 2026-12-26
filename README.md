@@ -38,13 +38,13 @@ Click any **electric pole** for its network, just like in the game:
 
 ![The electric network window](docs/power.jpg)
 
-Click a **train** to follow it and see its route, stops and cargo. The small panel in the corner opens the rest:
+Click a **train** to follow it and see its route, stops and cargo. The bar at the top opens the rest:
 
 ![The technology window](docs/tech.jpg)
 
 ![Pollution and turret coverage](docs/overlays.jpg)
 
-Everything can be switched on and off for yourself with the **list button** in the corner panel. Circuit wires start switched off:
+Everything can be switched on and off for yourself with the **layers button** in the bar. Circuit wires start switched off:
 
 ![Circuit wires, combinator screens and the signals of one combinator](docs/circuits.jpg)
 
@@ -54,24 +54,29 @@ Press **Stats** when you want the numbers:
 
 ## Install
 
-You need Docker on the server, and once a Windows or Linux computer with the full game and [Python 3.11+](https://www.python.org/downloads/).
+You need Docker on the server, and a Windows or Linux computer with the full game and [Python 3.11+](https://www.python.org/downloads/).
 
-**1. Prepare the graphics**, on the computer with the game. On Windows double-click `setup.bat`. Elsewhere:
+Download this repository to the computer with the game and run setup. On Windows double-click `setup.bat`. Elsewhere:
 
 ```
 pip install -r requirements.txt
-python setup.py
+python setup.py --server user@your-server
 ```
 
-It finds the game and your mods by itself and takes a minute or two. Use the same mods as the server; if they are somewhere else, add `--mods path/to/mods`.
+That's all. It finds the game and your mods, makes the graphics (a minute or two), copies them to the server over SSH, and asks before it stops Factorio for a moment to add the map script to your newest save. Then open `http://your-server:8090`.
 
-**2. Copy this folder to the server**, with `cache/sprites` in it. [`docker-compose.yml`](docker-compose.yml) holds a Factorio server and the map. If your server's `data` folder is elsewhere, say where:
+- **Your server's `data` folder is somewhere else?** Add `--data /path/to/factorio/data`.
+- **Use the same mods as the server.** If they are not in the game's own folder, add `--mods path/to/mods`.
+- **After a game or mod update**, run the same command again. It only renews the graphics and Factorio keeps running.
 
-```
-echo FACTORIO_DATA=/path/to/factorio/data > .env
-```
+> **Why does it need my game?** The graphics belong to Wube Software, so they can't be part of this repository or the Docker image. Setup makes them from your own copy, with your own mods.
 
-**3. Add the map script to your save**, once, while the server is stopped:
+<details>
+<summary><b>By hand, without SSH</b></summary>
+
+1. Run `setup.bat` or `python setup.py` on the computer with the game.
+2. Put [`docker-compose.yml`](docker-compose.yml) and the folder `cache/sprites` on the server. If your `data` folder is elsewhere: `echo FACTORIO_DATA=/path/to/factorio/data > .env`
+3. Add the map script to your save, once:
 
 ```
 docker compose stop factorio
@@ -79,11 +84,13 @@ docker compose run --rm patch
 docker compose up -d
 ```
 
-Open `http://your-server:8090`. That's it.
+</details>
+
+The image is built by GitHub from this repository: `ghcr.io/digital39999/factorio-live-map`. To build your own, run `docker build -t ghcr.io/digital39999/factorio-live-map .`
 
 > Already have your own compose file? Copy the `map` and `patch` parts into it. The map finds the RCON password by itself.
 
-**It stays out of the game's way.** While people play, the map may use at most 0.2% of the game's time, and it pauses if the game falls behind.
+**It stays out of the game's way.** While people play, the map may use at most 0.5% of the game's time, and it pauses if the game falls behind.
 
 **Admins choose what visitors see.** Type `/livemap` in the game and tick what the map may show. What is switched off is not asked from the game at all. Chat starts switched off, because anyone who can open the page could read it.
 
@@ -112,7 +119,6 @@ More in [docs/technical.md](docs/technical.md).
 - **Achievements** are switched off in a save with the map script, as with any script.
 - **Coming from Chartorio?** The patch step takes its script out of the save, so the two don't work twice. Stop its bridge too.
 - **Your save** is backed up next to itself as `save.zip.before-livemap` before anything is changed.
-- **After a game or mod update**, run setup again and copy `cache/sprites` over.
 - **There is no login.** Anyone who can open the page sees the map. Keep it in your own network, use Tailscale, or put a proxy with a password in front.
 - **The graphics belong to Wube Software.** They are made from your own copy, stay in `cache/`, and are never part of this repository. Don't share that folder.
 - **Moving:** drag, scroll, pinch, `WASD` or arrows, `+` and `-`. The address in the browser always points to what you are looking at, so you can send it to a friend.

@@ -17,8 +17,8 @@ def config():
 CFG = config()
 if not os.path.exists(ROOT + '/cache/sprites/sprites.json'): sys.exit('No graphics yet. Run setup on a computer that has the game, then copy cache/sprites here.')
 # How much of the game's time the map may use. Every command also runs on each player's own computer, so while people
-# play it stays at 0.2 % at most, and everything except player positions stops when the game itself falls behind.
-SHARE, SHARE_EMPTY = .002, .5
+# play it stays at 0.5 % at most, and everything except player positions stops when the game itself falls behind.
+SHARE, SHARE_EMPTY = .005, .5
 ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-container', 'infinity-container', 'inserter', 'splitter', 'storage-tank', 'beacon',
        'linked-container', 'lane-splitter', 'loader', 'loader-1x1', 'lab', 'pump', 'valve', 'boiler', 'generator', 'fusion-reactor', 'fusion-generator', 'offshore-pump', 'thruster',
        'mining-drill', 'ammo-turret', 'artillery-turret', 'fluid-turret', 'display-panel', 'straight-rail'}
@@ -80,6 +80,7 @@ class World:
         s.frozen, s.hold, s.memo = False, False, {}
         # the last answer to every question, with the game's time: it is what everybody sees while the game is paused or off
         s.last = {k: (t, v) for k, t, v in s.db.execute('select k, t, v from last')}; s.unsaved, s.listed, s.same = set(), set(), False
+        s.last = {k: q for k, q in s.last.items() if q[1] or not k.startswith('lm_')}      # older versions kept answers that had got lost
         s.tick = s.before = s.last['tick'][0] if 'tick' in s.last else -10**9; s.whole = s.last.get('tick', (0, ''))[1] == 'read'
         if 'lm_surfaces' in s.last: s.settle(json.loads(s.last['lm_surfaces'][1]))
     def remember(s, cmd, text):
@@ -124,6 +125,7 @@ class World:
                 while s.slow or time.time() < s.free: await asyncio.sleep(.5 if s.slow else max(.001, s.free - time.time()))
                 raw = await s.rcon.call(cmd)
             finally: s.turn.release()
+        if not raw: raise RuntimeError(f'{cmd[:60]}: no answer')      # there is always at least the cost
         text, _, cost = raw.rpartition('#')
         if text.startswith('{"error"'): raise RuntimeError(f'{cmd}: {text.strip()}')
         ms = float(re.search(r'[\d.]+', cost)[0]) if cost else 5
@@ -285,7 +287,7 @@ class World:
             try:
                 before = s.cost.get(cmd, [0, 0])[1]
                 raw = (await s.ask(f'{cmd} {first[0]}' + ''.join(' %d %d' % k[1:] for k in ks))).split('\n')
-                each = max(.02, each * .7 + (s.cost[cmd][1] - before) / len(ks) * .3); out, now = {}, time.time()
+                each = max(.02, each * .7 + (s.cost.get(cmd, [0, 0])[1] - before) / len(ks) * .3); out, now = {}, time.time()
                 for k, r in zip(ks, raw):
                     last[k] = now
                     if kind == 'alt': s.index(k, r)
@@ -294,7 +296,8 @@ class World:
                 if len(last) > 20000: last.clear()
                 if len(s.told) > 50000: s.told.clear()
             except asyncio.CancelledError: raise
-            except Exception: await asyncio.sleep(1)
+            except Gone: await asyncio.sleep(1)
+            except Exception as e: print('Reading', kind, repr(e)[:200], flush=True); await asyncio.sleep(1)
     def index(s, k, raw):      # what machines make and chests hold, for the search
         got = {}
         for e in json.loads(raw):

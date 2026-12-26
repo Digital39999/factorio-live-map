@@ -1,5 +1,6 @@
 """Prepares the graphics from your own game and mods. Run it once, and again after a game or mod update.
-Usage: python setup.py [--game S:/Factorio] [--mods path/to/mods]      finds both by itself when it can"""
+Usage: python setup.py [--game S:/Factorio] [--mods path/to/mods]      finds both by itself when it can
+       python setup.py --server user@server [--data /path/to/factorio/data]      also puts the map on your server over SSH"""
 import argparse, json, os, re, secrets, shutil, string, subprocess, sys
 H = os.path.dirname(os.path.abspath(__file__)); WIN = os.name == 'nt'; HOME = os.path.expanduser('~')
 EXE = 'bin/x64/factorio.exe' if WIN else 'bin/x64/factorio'
@@ -29,7 +30,7 @@ def pick(what, given, options, ok):
         if not ok(p): print('Nothing there.'); p = None
     return p
 
-a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--game'); a.add_argument('--mods'); o = a.parse_args()
+a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); a.add_argument('--game'); a.add_argument('--mods'); a.add_argument('--server'); a.add_argument('--folder', default='factorio-live-map'); a.add_argument('--data'); o = a.parse_args()
 game = pick('Factorio game folder', o.game, games(), lambda p: os.path.exists(os.path.join(p, EXE)) and os.path.exists(os.path.join(p, 'data/base/graphics')))
 mods = pick('mods folder', o.mods, [H + '/data/mods', (os.environ.get('APPDATA', '') + '/Factorio/mods') if WIN else HOME + '/.factorio/mods', game + '/mods'], os.path.isdir)
 print('Game:', game); print('Mods:', mods)
@@ -46,3 +47,8 @@ shutil.rmtree(R, ignore_errors=True)
 c = H + '/config.json'
 if not os.path.exists(c): json.dump({'rcon_host': '127.0.0.1', 'rcon_port': 27015, 'rcon_password': secrets.token_hex(12), 'web_host': '127.0.0.1', 'web_port': 8090}, open(c, 'w'), indent=2)
 print('Done. The graphics are in cache/sprites.')
+server = o.server
+if not server and sys.stdin.isatty():
+    try: server = input('\nPut the map on a server over SSH? Type user@server, or just press Enter to skip: ').strip()
+    except EOFError: pass
+if server: sys.path.insert(0, H + '/tools'); from send import send; send(server, o.folder, o.data)

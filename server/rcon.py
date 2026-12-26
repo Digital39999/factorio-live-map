@@ -28,10 +28,13 @@ class Rcon:
                     if not self.w: await self._connect()
                     a = await self._send(2, '/' + cmd)
                     end = await self._send(2, '/lm_end')   # its answer proves the first one is complete
-                    out = []
+                    out, tries = [], 0
                     while True:
                         i, _, b = await self._recv()
-                        if i == end: return b''.join(out).decode().strip()
+                        if i == end:
+                            if out or tries == 50: return b''.join(out).decode().strip()
+                            # Factorio answers questions longer than about 70 characters one step late, after the marker. So ask for another marker
+                            tries += 1; await asyncio.sleep(.02); end = await self._send(2, '/lm_end'); continue
                         if i == a: out.append(b)
             except BaseException:
                 if self.w: self.w.close()
