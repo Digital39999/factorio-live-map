@@ -187,9 +187,11 @@ def variants(t, p):
         for d in range(4):
             x, y = px, py
             for _ in range(d): x, y = -y, x
-            ln, a = math.hypot(x, y), math.degrees(math.atan2(x, -y)); arm = []
-            for l in layers(p.get('hand_base_picture')): arm.append({**l, 'sx': x / 2, 'sy': y / 2, 'a': a, 'st': ln / max(l['h'] * l['k'] / 32, .01)})
-            for l in layers(p.get('hand_open_picture')): arm.append({**l, 'sx': x, 'sy': y, 'a': a})
+            # two parts of the same length with a raised elbow, waiting above the pickup spot; seen from the south, higher is further up
+            part = num(p.get('hand_size'), .75); up = .6 * math.sqrt(max(0, part ** 2 - (math.hypot(x, y) / 2) ** 2)); ex, ey = x / 2, y / 2 - up; arm = []
+            for pic, x0, y0, x1, y1, least in (('hand_base_picture', 0, 0, ex, ey, .2), ('hand_open_picture', ex, ey, x, y, .45)):
+                a = math.atan2(x1 - x0, y0 - y1); ln = max(least, math.hypot(x1 - x0, y1 - y0))
+                for l in layers(p.get(pic)): arm.append({**l, 'sx': x1 - math.sin(a) * ln / 2, 'sy': y1 + math.cos(a) * ln / 2, 'a': math.degrees(a), 'st': ln / max(l['h'] * l['k'] / 32, .01)})
             v[str(d)] = layers(p.get('platform_picture'), d); v[f'{d}t'] = arm
     elif t == 'resource':
         s = p.get('stages') or {}; q = s.get('sheet') or s

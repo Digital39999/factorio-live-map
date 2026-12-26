@@ -273,15 +273,15 @@ addEventListener('keyup', e => { if (e.key === 'Alt') { e.preventDefault(); if (
 addEventListener('blur', () => alone = false); addEventListener('pointerdown', () => alone = false)
 const ALTZ = 6, altSeen = () => altOn && extras && cam.z >= ALTZ      // further out the icons would be specks
 function overlay(l, bx, by, X0, Y0, X1, Y1) {
-  const icon = (n, x, y, z) => { const s = S.items[n]; if (!s) return; l.add(x - z / 2 - .06, y - z / 2 - .06, z + .12, z + .12, 0, 0, 0, 0, .05, .05, .06, .55, -1); l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, 1, 1, 1, 1, s[0] + ITEMS) }
-  const big = 1.3 * Math.min(1.6, Math.max(1, 12 / cam.z))      // a little larger from far away
+  const icon = (n, x, y, z) => { const s = S.items[n]; if (!s) return; const o = Math.max(.03, z * .04); for (const [a, b] of [[-o, 0], [o, 0], [0, -o], [0, o]]) l.add(x - z / 2 + a, y - z / 2 + b, z, z, s[1], s[2], 64, 64, 0, 0, 0, .5, s[0] + ITEMS); l.add(x - z / 2, y - z / 2, z, z, s[1], s[2], 64, 64, 1, 1, 1, 1, s[0] + ITEMS) }      // a thin dark edge, so it stands out on anything
+  const big = 1.1 * Math.min(1.6, Math.max(1, 12 / cam.z))      // a little larger from far away
   for (const [k, es] of alts) {
     const [cx, cy] = es.at; if (cx * 16 > X1 + 2 || cx * 16 + 16 < X0 - 2 || cy * 16 > Y1 + 2 || cy * 16 + 16 < Y0 - 2) continue
     for (const [x, y, kind, ...n] of es) {
       const X = x - bx, Y = y - by
       if (kind === 0) icon(n[0], X, Y - .1, big)
-      else if (kind === 3) n.forEach((q, i) => icon(q, X + (i - (n.length - 1) / 2) * .62, Y + 1, .5))
-      else { const c = n.length > 1 ? 2 : 1, z = c > 1 ? .42 : .62; n.forEach((q, i) => icon(q, X + (c > 1 ? (i % 2 - .5) * .5 : 0), Y + (n.length > 2 ? ((i >> 1) - .5) * .5 : 0), z)) }
+      else if (kind === 3) n.forEach((q, i) => icon(q, X + (i - (n.length - 1) / 2) * .54, Y + 1, .44))
+      else { const c = n.length > 1 ? 2 : 1, z = c > 1 ? .37 : .54; n.forEach((q, i) => icon(q, X + (c > 1 ? (i % 2 - .5) * .5 : 0), Y + (n.length > 2 ? ((i >> 1) - .5) * .5 : 0), z)) }
     }
   }
 }
