@@ -550,7 +550,6 @@ function board() {
   ib.setAttribute('aria-pressed', info); const g = nums?.game, h = nums?.host, here = arr(g?.surfaces).find(s => s.i === surf), rows = [], own = []
   const add = (name, value, part, bad) => rows.push([name, value, part, bad])
   if (g) {
-    if (g.research) own.push(['Research', `${nice(g.research)}${g.level > 1 ? ' ' + g.level : ''} · ${Math.round(g.progress * 100)}%`, g.progress])
     if (here?.kills) add('Kills', big(here.kills))
     if (here?.pollution) add('Pollution', big(here.pollution))
     add('Played', span(g.played / 60))
@@ -558,6 +557,7 @@ function board() {
     if (g.rockets) add('Rockets', big(g.rockets))
   }
   if (h) { own.push(['Factorio CPU', h.cpu + '%', h.cpu / 100, h.cpu > 95], ['Factorio memory', `${(h.mem / 2 ** 30).toFixed(1)} GB`]) }
+  if (g?.research) own.push(['Research', `${nice(g.research)}${g.level > 1 ? ' ' + g.level : ''} · ${Math.round(g.progress * 100)}%`, g.progress])
   const pill = ([n, v, p, bad]) => { const e = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = n; b.textContent = v; e.append(a, b); if (p !== undefined) { e.className = 'bar'; e.style.setProperty('--p', Math.min(1, Math.max(0, p))) } if (bad) e.classList.add('bad'); return e }
   $('#stats').replaceChildren(...(info ? rows : []).map(pill)); $('#host').replaceChildren(...(info ? own : []).map(pill))
 }
