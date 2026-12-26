@@ -73,7 +73,7 @@ Open `http://your-server:8090`. That's it.
 
 > Already have your own compose file? Copy the `map` and `patch` parts into it. The map finds the RCON password by itself.
 
-**It stays out of the game's way.** While people play, the map may use at most 1% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode, the windows and the overlays off for everyone.
+**It stays out of the game's way.** While people play, the map may use at most 0.2% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode, the windows and the overlays off for everyone.
 
 > Start it the first time while nobody is playing. It then reads the whole world in about a minute instead of slowly.
 

@@ -17,8 +17,8 @@ def config():
 CFG = config()
 if not os.path.exists(ROOT + '/cache/sprites/sprites.json'): sys.exit('No graphics yet. Run setup on a computer that has the game, then copy cache/sprites here.')
 # How much of the game's time the map may use. Every command also runs on each player's own computer, so while people
-# play it stays at 1 % at most, and everything except player positions stops when the game itself falls behind.
-SHARE, SHARE_EMPTY = .01, .5
+# play it stays at 0.2 % at most, and everything except player positions stops when the game itself falls behind.
+SHARE, SHARE_EMPTY = .002, .5
 ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-container', 'infinity-container', 'inserter', 'splitter', 'storage-tank', 'beacon'}
 # EXTRAS=off switches off alt mode for everybody; the game is then never asked for it
 EXTRAS = (os.environ.get('EXTRAS') or 'on').strip().lower() not in ('off', '0', 'false', 'no')
