@@ -27,7 +27,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Alerts and events** | The game's alerts on the map, and a list of losses, research, rockets and who came or left. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
-| **Numbers** | Play time, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
+| **Numbers** | Play time, evolution, kills, pollution, the game's speed (so you can see lag), the CPU and memory of Factorio and of the map, and the share of the game's time the map takes. Off until you press Stats. |
 
 **It never shows more than the game does.** Unexplored land is not sent to the browser at all. Enemies and robots appear only where a radar or a player sees them. A player who hides on the game's map is hidden here too.
 

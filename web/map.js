@@ -694,9 +694,14 @@ function board() {
     if (here) add('Evolution', here.evo.toFixed(1) + '%', here.evo / 100)
     if (g.rockets) add('Rockets', big(g.rockets))
   }
-  if (h) { own.push(['Factorio CPU', h.cpu + '%', h.cpu / 100, h.cpu > 95], ['Factorio memory', `${(h.mem / 2 ** 30).toFixed(1)} GB`]) }
+  const m = nums?.map, ups = nums?.ups, gb = v => v >= 2 ** 30 ? (v / 2 ** 30).toFixed(1) + ' GB' : Math.round(v / 2 ** 20) + ' MB'
+  if (ups === 'paused') own.push(['Speed', 'Paused']); else if (ups) own.push(['Speed', Math.round(ups) + ' UPS', ups / 60, ups < 57])
+  if (h) own.push(['Factorio CPU', h.cpu + '%', h.cpu / 100, h.cpu > 95], ['Factorio memory', gb(h.mem)])
+  if (m) own.push(['Map CPU', m.cpu + '%', m.cpu / 100, m.cpu > 95], ['Map memory', gb(m.mem)]); if (m?.share != null) own.push(['Map in game', m.share.toFixed(2) + '%', m.share / 100])
   const pill = ([n, v, p, bad]) => { const e = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = n; b.textContent = v; e.append(a, b); if (p !== undefined) { e.className = 'bar'; e.style.setProperty('--p', Math.min(1, Math.max(0, p))) } if (bad) e.classList.add('bad'); return e }
-  $('#stats').replaceChildren(...(info ? rows : []).map(pill)); $('#host').replaceChildren(...(info ? own : []).map(pill))
+  // shortest on top, longest at the bottom
+  const stack = (box, l) => { const els = (info ? l : []).map(pill); box.replaceChildren(...els); const w = new Map(els.map(e => [e, e.getBoundingClientRect().width])); box.replaceChildren(...els.sort((a, b) => w.get(a) - w.get(b))) }
+  stack($('#stats'), rows); stack($('#host'), own)
 }
 board()
  window.cam = cam; window.go = go; stats.areas = areas; connect(); requestAnimationFrame(frame)

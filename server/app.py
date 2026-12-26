@@ -1,5 +1,5 @@
 """Live map server: asks Factorio what changed over RCON and pushes it to browsers.  Run: python server/app.py"""
-import asyncio, contextvars, glob, heapq, gzip, io, json, os, re, sqlite3, sys, time
+import asyncio, collections, contextvars, glob, heapq, gzip, io, json, os, re, sqlite3, sys, time
 import numpy as np
 import psutil
 from aiohttp import web, WSMsgType
@@ -71,6 +71,7 @@ class World:
         s.wake = asyncio.Event()
         s.db = sqlite3.connect(ROOT + '/cache/world.sqlite'); s.db.execute('create table if not exists c(k text primary key, gz blob)'); s.db.execute('create table if not exists last(k text primary key, t int, v text)')
         s.seed, s.fresh, s.proc = None, True, None
+        s.ups, s.spent, s.me = None, collections.deque([(time.time(), 0.0)]), psutil.Process(); s.me.cpu_percent()      # game speed, time taken from the game so far, this process
         s.playing, s.slow, s.free, s.turn, s.only, s.cost, s.ahead = 1, False, 0.0, Line(), set(), {}, 0
         s.alts, s.looks, s.circ, s.told = set(), set(), set(), set()
         s.names, s.uses, s.swept = {}, {}, {}      # for the search: buildings by chunk; recipes and goods by square; when a square was read
@@ -133,7 +134,7 @@ class World:
             memo[cmd] = text.strip()
         if cmd.split()[0] not in ('lm_dirty', 'lm_many', 'lm_part', 'lm_live', 'lm_chunks') and not later: s.remember(cmd, text.strip())
         return text.strip()
-    def thaw(s): s.frozen, s.hold, s.memo = False, False, {}
+    def thaw(s): s.frozen, s.hold, s.memo, s.ups = False, False, {}, None
     async def rest(s):
         """With nobody online the game pauses itself, but every command, whatever it does, still moves the world one step.
         So a paused world is asked once and the answers are kept. Only every 10 seconds, or as soon as Factorio
@@ -226,7 +227,7 @@ class World:
                     else: s.forget('pause')
                 if s.frozen: seen = (t, tick)
                 if seen and t - seen[0] >= 3:
-                    ups = (tick - seen[1]) / (t - seen[0]); s.slow = bool(s.playing) and ups < (57 if s.slow else 54); seen = (t, tick)
+                    s.ups = ups = (tick - seen[1]) / (t - seen[0]); s.slow = bool(s.playing) and ups < (57 if s.slow else 54); seen = (t, tick)
                 seen = seen or (t, tick)
                 for q in d:
                     *k, kind = map(int, q.split(':')); k = tuple(k)
@@ -400,17 +401,29 @@ class World:
         if s.proc: s.proc.cpu_percent()
         return s.proc
     async def stats(s):
+        RANK.set(0); game = ask = None      # one short question every 3 seconds, so it need not wait
         while True:
             if s.clients:
                 d = {'type': 'stats'}
                 if not s.ok('stats'): await asyncio.sleep(3); continue
-                try: d['game'] = json.loads(await s.ask('lm_stats'))
-                except asyncio.CancelledError: raise
-                except Exception: d.pop('game', None)
+                ask = ask or asyncio.create_task(s.ask('lm_stats')); await asyncio.wait({ask}, timeout=1)      # while the game lags this has to wait, but the speed is shown
+                if ask.done():
+                    try: game = json.loads(ask.result())
+                    except Exception: game = None
+                    ask = None
+                if game: d['game'] = game
                 try:
                     p = s.factorio()
                     if p: d['host'] = {'cpu': round(p.cpu_percent()), 'mem': p.memory_info().rss}
                 except psutil.Error: s.proc = None
+                # what the map takes: of the game's time over the last 30 seconds, and of the machine
+                s.spent.append((time.time(), sum(q[1] for q in s.cost.values())))
+                if not s.playing:      # nobody to disturb, so the limit is off and the share says nothing
+                    while len(s.spent) > 1: s.spent.popleft()
+                while len(s.spent) > 2 and s.spent[-1][0] - s.spent[1][0] > 30: s.spent.popleft()
+                (t0, a), (t1, b) = s.spent[0], s.spent[-1]
+                d['map'] = {'cpu': round(s.me.cpu_percent()), 'mem': s.me.memory_info().rss, 'share': round((b - a) / 10 / (t1 - t0), 3) if t1 - t0 > 5 else None}
+                if s.online: d['ups'] = 'paused' if s.frozen or s.hold and s.ups is None else s.ups and round(min(s.ups, 999), 1)
                 await s.send(d)
             await asyncio.sleep(3)
     async def moving(s):
