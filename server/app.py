@@ -48,8 +48,12 @@ class World:
         s.playing, s.slow, s.free, s.turn, s.only, s.cost, s.ahead = 1, False, 0.0, asyncio.Lock(), set(), {}, 0
         s.alts, s.told = set(), set()
         s.marks, s.shown = {}, {}
+        s.frozen, s.hold, s.memo = False, False, {}
     async def ask(s, cmd, now=False, later=False):
         """Every question to the game goes through here. It pays for its cost with a pause before the next one."""
+        while s.hold and cmd != 'lm_dirty': await asyncio.sleep(.05)
+        memo = s.memo if s.frozen and cmd.split()[0] not in ('lm_dirty', 'lm_many', 'lm_part') else None
+        if memo is not None and cmd in memo: return memo[cmd]
         if now: raw = await s.live.call(cmd)
         else:
             t = time.time()
@@ -66,7 +70,25 @@ class World:
         ms = float(re.search(r'[\d.]+', cost)[0]) if cost else 5
         s.free = max(s.free, time.time()) + ms / 1000 / (SHARE if s.playing else SHARE_EMPTY)
         q = s.cost.setdefault(cmd.split()[0], [0, 0, 0]); q[0] += 1; q[1] += ms; q[2] = max(q[2], ms)
+        if memo is not None:
+            if len(memo) > 5000: memo.clear()
+            memo[cmd] = text.strip()
         return text.strip()
+    def thaw(s): s.frozen, s.hold, s.memo = False, False, {}
+    async def rest(s):
+        """With nobody online the game pauses itself, but every command, whatever it does, still moves the world one step.
+        So a paused world is asked once and the answers are kept. Only every 10 seconds, or as soon as Factorio
+        gets busier, the map checks whether somebody has joined."""
+        base = old = None; p = s.factorio()
+        for _ in range(10):
+            await asyncio.sleep(1)
+            try: now = sum(p.cpu_times()[:2]) if p else None
+            except psutil.Error: s.proc = p = now = None
+            if now is not None and old is not None:
+                used = now - old
+                if base is not None and used > base * 2 + .05: return
+                base = used if base is None else min(base, used)
+            old = now
     async def send(s, msg, surface=None):
         text = json.dumps(msg, separators=(',', ':'))
         await asyncio.gather(*[s.push(ws, text) for ws, c in list(s.clients.items()) if surface in (None, c['s'])])
@@ -124,10 +146,15 @@ class World:
                 for c in filter(None, (await s.ask(f'lm_chunks {i}')).split(';')): s.todo[(i, *map(int, c.split(',')))] = 1
             s.wake.set(); await s.send({'type': 'surfaces', 'surfaces': sf})
     async def poll(s):
-        last, seen, said = 0, None, None
+        last, seen, said, runs = 0, None, None, False
         while True:
             try:
                 head, *d = (await s.ask('lm_dirty', True)).split(';'); tick, s.playing = map(int, head.split()); t = time.time()
+                if s.playing: runs = False
+                else: s.slow = False
+                if s.frozen and (s.playing or (tick - seen[1]) / (t - seen[0]) > 45): s.thaw(); seen = None
+                elif s.hold: s.hold = False; s.frozen = not s.playing and (tick - seen[1]) / (t - seen[0]) < 25; runs = not s.frozen
+                if s.frozen: seen = (t, tick)
                 if seen and t - seen[0] >= 3:
                     ups = (tick - seen[1]) / (t - seen[0]); s.slow = bool(s.playing) and ups < (57 if s.slow else 54); seen = (t, tick)
                 seen = seen or (t, tick)
@@ -138,13 +165,15 @@ class World:
                     s.todo[k] = 0     # 0 = just changed, goes first
                 if d: s.wake.set()
                 if not s.slow and time.time() - last > 15: await s.refresh_surfaces(); last = time.time()
+                if not (s.playing or s.frozen or runs): seen, s.hold = (t, tick), True      # nobody online: is the game paused?
                 if not s.online: s.online, said = True, None; print('Connected to Factorio', flush=True); await s.send({'type': 'online', 'v': True})
             except asyncio.CancelledError: raise
             except Exception as e:
+                s.thaw(); seen, runs = None, False
                 if repr(e) != said: said = repr(e); print('Factorio server not reachable:', said[:300], flush=True)
                 if s.online: s.online = False; await s.send({'type': 'online', 'v': False})
                 await asyncio.sleep(3)
-            await asyncio.sleep(1)
+            await (s.rest() if s.frozen else asyncio.sleep(1))
     async def positions(s):
         while True:
             rest = .2

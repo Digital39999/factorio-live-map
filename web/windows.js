@@ -219,7 +219,7 @@ export async function start(M) {
     pollution: icon('mappollution', T('gui-production', 'pollution'), () => flip('pollution')), turret: icon('mapturret', T('gui-map-view-settings', 'show-turret-range'), () => flip('turret')), logistic: icon('maplogistic', T('gui-map-view-settings', 'show-logistic-network'), () => flip('logistic'))}
   const toggle = (id, fn) => open.has(id) ? close(id) : fn(), flip = k => { on[k] = !on[k]; localStorage['map-' + k] = on[k] ? '1' : '0'; ver++; marks() }
   function marks() { for (const k in tools) tools[k].setAttribute('aria-pressed', LAYERS.includes(k) ? on[k] : open.has(k)) }
-  const job = btn('g-job', () => toggle('tech', research)); side.append(h('div', 'g-tools', ...Object.values(tools)), job); D.body.append(side); marks()
+  const job = btn('g-job', () => toggle('tech', research)); side.append(h('div', 'g-tools', ...Object.values(tools)), job); D.querySelector('#corner').prepend(side); marks()
   function numbers(g) {
     const n = g?.research; job.style.display = n ? '' : 'none'; if (!n) return; const t = Object.keys(G.techs).includes(n) ? n : null
     job.replaceChildren(pic(G.techs[t]?.i, 32), h('span', '', h('b', '', name(n, 't')), h('span', 'g-line', thin(g.progress, 'rgb(0,255,0)'), h('em', '', Math.floor(g.progress * 100) + '%'))))
