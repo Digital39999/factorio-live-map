@@ -19,12 +19,24 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
 | **Alt mode** | Recipes, chest contents, filters and modules, like in the game. Press Alt while zoomed in. |
+| **The game's own windows** | Electric network, technologies, trains and space platforms, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
+| **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
 | **Numbers** | Play time, research, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
 
 **It never shows more than the game does.** Unexplored land is not sent to the browser at all. Enemies and robots appear only where a radar or a player sees them. A player who hides on the game's map is hidden here too.
 
 ![The whole planet, zoomed out](docs/planet.jpg)
+
+Click any **electric pole** for its network, just like in the game:
+
+![The electric network window](docs/power.jpg)
+
+Click a **train** to follow it and see its route, stops and cargo. The small panel in the corner opens the rest:
+
+![The technology window](docs/tech.jpg)
+
+![Pollution and turret coverage](docs/overlays.jpg)
 
 Press **Stats** when you want the numbers:
 
@@ -41,7 +53,7 @@ pip install -r requirements.txt
 python setup.py
 ```
 
-It finds the game and your mods by itself and takes about a minute. Use the same mods as the server; if they are somewhere else, add `--mods path/to/mods`.
+It finds the game and your mods by itself and takes a minute or two. Use the same mods as the server; if they are somewhere else, add `--mods path/to/mods`.
 
 **2. Copy this folder to the server**, with `cache/sprites` in it. [`docker-compose.yml`](docker-compose.yml) holds a Factorio server and the map. If your server's `data` folder is elsewhere, say where:
 
@@ -61,7 +73,7 @@ Open `http://your-server:8090`. That's it.
 
 > Already have your own compose file? Copy the `map` and `patch` parts into it. The map finds the RCON password by itself.
 
-**It stays out of the game's way.** While people play, the map may use at most 1% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode off for everyone.
+**It stays out of the game's way.** While people play, the map may use at most 1% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode, the windows and the overlays off for everyone.
 
 > Start it the first time while nobody is playing. It then reads the whole world in about a minute instead of slowly.
 

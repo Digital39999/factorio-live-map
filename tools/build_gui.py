@@ -1,0 +1,120 @@
+"""Takes the game's own window skin, fonts, icons and wording, so the windows on the map look like the ones in the game.
+Usage: python tools/build_gui.py --game S:/Factorio --mods path/to/mods --dump path/to/script-output      (setup.py does this)"""
+import argparse, base64, glob, io, json, os, shutil, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import build_sprites as B
+from build_sprites import Atlas, color, icon, load, num, setup
+from PIL import Image
+SKIN = '__core__/graphics/gui-new.png'
+# places in the game's skin sheet (from its style.lua): left, top, and where the middle comes from when it is another colour
+PIECES = {'frame': (0, 0), 'deep': (17, 0, 42, 8), 'shallow': (17, 0, 76, 8), 'deepin': (85, 0, 42, 8), 'light': (68, 0), 'card': (34, 0), 'btn': (0, 17), 'btnhover': (34, 17), 'btnclick': (51, 17),
+          'btnoff': (17, 17), 'btnon': (225, 17), 'item': (208, 17), 'tab': (102, 0), 'tabon': (136, 0), 'tabhover': (153, 0), 'bar': (296, 48), 'fill': (313, 48), 'techbar': (296, 39, 300, 43),
+          **{f'tech{n}{k}': (x, y) for n, y in (('can', 136), ('next', 153), ('no', 170), ('done', 187)) for k, x in (('', 296), ('on', 312), ('foot', 347), ('level', 381), ('range', 397))}}
+SLOTS = {'slot': (0, 424), 'slothover': (80, 424), 'slotbtn': (0, 736), 'slotbtnhover': (80, 736), 'slotbtnclick': (160, 736)}
+TILES = {'tileslot': (40, 40), 'tilerow': (278, 56), 'tiletech': (72, 100), 'tileplan': (400, 36)}
+SPRITES = ['close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
+           'side_menu_technology_icon', 'warning_icon', 'no_path_icon', 'destination_full_icon', 'play', 'recipe_arrow', 'questionmark', 'space_age_icon']
+WORDS = ['gui-electric-network', 'gui-train-state', 'gui-trains', 'gui-train', 'gui-train-wait-condition-description', 'gui-technology', 'gui-technology-queue', 'gui-technologies-list', 'gui-technology-preview',
+         'gui-space-platforms', 'gui-space-platform', 'gui-map-view-settings', 'gui-current-research', 'space-platform-state', 'gui-production']
+
+def uri(im):
+    b = io.BytesIO(); im.save(b, 'PNG', optimize=True); return 'data:image/png;base64,' + base64.b64encode(b.getvalue()).decode()
+def nine(im, w, h, c=8):      # stretches a 17 x 17 piece the way the game does
+    out = Image.new('RGBA', (w, h)); xs = [(0, c, 0, c), (c, 1, c, w - 2 * c), (c + 1, c, w - c, c)]; ys = [(0, c, 0, c), (c, 1, c, h - 2 * c), (c + 1, c, h - c, c)]
+    for sx, sw, dx, dw in xs:
+        for sy, sh, dy, dh in ys: out.paste(im.crop((sx, sy, sx + sw, sy + sh)).resize((dw, dh), Image.NEAREST), (dx, dy))
+    return out
+def words(game):
+    out, sec = {}, ''
+    for f in (game + '/data/core/locale/en/core.cfg', game + '/data/space-age/locale/en/space-age.cfg'):
+        if not os.path.exists(f): continue
+        for l in open(f, encoding='utf8'):
+            l = l.rstrip('\n')
+            if l.startswith('['): sec = l[1:].split(']')[0]
+            elif '=' in l and sec in WORDS: k, _, v = l.partition('='); out.setdefault(sec, {})[k] = v
+    return out
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    for a in ('game', 'mods', 'dump'): ap.add_argument('--' + a, required=True)
+    ap.add_argument('--out', default='cache/sprites'); o = ap.parse_args(); setup(o.game, o.mods)
+    d = json.load(open(o.dump + '/data-raw-dump.json', encoding='utf8')); skin = load(SKIN); g = {}
+    for f in glob.glob(o.out + '/x*.webp'): os.remove(f)
+    def piece(x, y, cx=None, cy=None, n=17):
+        im = skin.crop((x, y, x + n, y + n))
+        if cx is not None: im.putpixel((n // 2, n // 2), skin.getpixel((cx, cy)))
+        return im
+    pic = {k: piece(*v) for k, v in PIECES.items() if k != 'techbar'}
+    g['skin'] = {k: uri(v) for k, v in pic.items()}
+    g['skin'] |= {k: uri(skin.crop((x, y, x + 80, y + 80))) for k, (x, y) in SLOTS.items()}
+    groove, floor = piece(282, 17), skin.getpixel((42, 8))
+    for k, (w, h) in TILES.items():
+        im = Image.new('RGBA', (w * 2, h * 2), floor); q = nine(groove, w * 2 - 16, h * 2 - 16); im.alpha_composite(q, (8, 8)); g['skin'][k] = uri(im)
+    drag = Image.new('RGBA', (8, 47)); drag.paste(skin.crop((192, 8, 200, 15)), (0, 0)); [drag.paste(skin.crop((200, 8, 208, 16)), (0, 7 + i * 8)) for i in range(4)]; drag.paste(skin.crop((208, 8, 216, 16)), (0, 39)); g['skin']['drag'] = uri(drag)
+    us = d['utility-sprites']['default']
+    for k in SPRITES:
+        s = us.get(k); s = (s.get('layers') or [s])[0] if isinstance(s, dict) else None; im = load(s['filename']) if s and s.get('filename') else None
+        if im is None: print('no picture', k); continue
+        n = s.get('size'); w, h = (n if isinstance(n, list) else (n, n)) if n else (num(s.get('width'), im.width), num(s.get('height'), im.height)); x, y = B.xy(s.get('position')); x, y = int(num(s.get('x'), x)), int(num(s.get('y'), y))
+        g['skin'][k.replace('_', '')] = uri(im.crop((x, y, x + int(w), y + int(h))))
+    im = load('__core__/graphics/icons/mip/side-map-menu-buttons.png')
+    for i, k in enumerate(('logistic', 'electric', 'turret', 'pollution')): g['skin']['map' + k] = uri(im.crop((0, i * 64, 64, i * 64 + 64)))
+    for k, f in (('regular', 'Regular'), ('semibold', 'SemiBold'), ('bold', 'Bold')): shutil.copyfile(f'{o.game}/data/core/fonts/TitilliumWeb-{f}.ttf', f'{o.out}/{k}.ttf')
+    # icons that are no items: technologies, planets, signals and things without an item
+    at, tech, icons = Atlas(o.out, 'x'), {}, {}
+    big = lambda p: ((lambda ls: [q for q in ls])(p.get('icons') or [p]))
+    def shot(p, size):
+        out = Image.new('RGBA', (size, size)); base = None
+        for l in big(p):
+            im = load(l.get('icon') or p.get('icon') or '')
+            if im is None: continue
+            n = int(num(l.get('icon_size'), num(p.get('icon_size'), 64))); base = base or n; k = num(l.get('scale'), 128 / n if p.get('type') == 'technology' else 32 / n) * (size / (128 if p.get('type') == 'technology' else 32)); w = max(1, round(n * k))
+            im = im.crop((0, 0, n, n)).resize((w, w), Image.LANCZOS); t = l.get('tint')
+            if t:
+                t = [num(t.get(c), 1) for c in 'rgba'] if isinstance(t, dict) else (list(t) + [1])[:4]
+                if max(t) > 1: t = [v / 255 for v in t]
+                im = Image.merge('RGBA', [b.point(lambda v, q=q: int(v * min(q, 1))) for b, q in zip(im.split(), t)])
+            sx, sy = B.xy(l.get('shift')); f = size / (128 if p.get('type') == 'technology' else 32); lay = Image.new('RGBA', (size, size)); lay.paste(im, (round(size / 2 + sx * f - w / 2), round(size / 2 + sy * f - w / 2))); out.alpha_composite(lay)
+        return out
+    arr = lambda v: v if isinstance(v, list) else []
+    its = json.load(open(o.out + '/sprites.json'))['items']
+    for n, p in d['technology'].items():
+        if p.get('hidden'): continue
+        u = p.get('unit') or {}
+        t = tech[n] = {'i': [*at.add(shot(p, 128)), 128], 'pre': arr(p.get('prerequisites')), 'o': p.get('order', ''), 'ing': [[q[0], q[1]] if isinstance(q, list) else [q['name'], q['amount']] for q in arr(u.get('ingredients'))], 'time': num(u.get('time')),
+                       'fx': [[e['type'], e.get('recipe') or e.get('space_location') or e.get('ammo_category') or e.get('turret_id') or '', e.get('modifier') if isinstance(e.get('modifier'), (int, float)) else e.get('change')] for e in arr(p.get('effects')) if isinstance(e, dict)]}
+        if p.get('max_level') is not None: t['max'] = p['max_level']
+        if p.get('upgrade') or num(p.get('max_level')) or p.get('max_level') == 'infinite': t['up'] = 1
+        if p.get('research_trigger'): r = p['research_trigger']; q = r.get('item') or r.get('entity') or r.get('fluid'); t['trigger'] = [r['type'], q.get('name') if isinstance(q, dict) else q or '', num(r.get('count'), 1)]
+    done = set()
+    for t, ps in d.items():
+        for n, p in ps.items():
+            if not isinstance(p, dict) or not (p.get('icon') or p.get('icons')): continue
+            k = 'p:' + n if t in ('planet', 'space-location') else 'v:' + n if t == 'virtual-signal' else 'e:' + n if ('collision_box' in p or 'selection_box' in p) and n not in its else None
+            if k and k not in done:
+                done.add(k)
+                try: icons[k] = [*at.add(shot(p, 64)), 64]
+                except Exception as e: print('no icon for', n, e)
+    at.flush()
+    for f in B.SAVES: f.result()
+    names = {}
+    for k, f in (('i', 'item'), ('e', 'entity'), ('f', 'fluid'), ('r', 'recipe'), ('t', 'technology'), ('p', 'space-location'), ('v', 'virtual-signal'), ('q', 'quality'), ('m', 'ammo-category')):
+        q = f'{o.dump}/{f}-locale.json'
+        if os.path.exists(q): names[k] = json.load(open(q, encoding='utf8'))['names']
+    q = f'{o.dump}/technology-locale.json'; desc = json.load(open(q, encoding='utf8')).get('descriptions', {}) if os.path.exists(q) else {}
+    for n, t in tech.items():
+        if desc.get(n) and not desc[n].startswith('Unknown key'): t['d'] = desc[n]
+    ranges = {}
+    for t in ('ammo-turret', 'electric-turret', 'fluid-turret', 'artillery-turret'):
+        for n, p in d.get(t, {}).items():
+            a = p.get('attack_parameters') or (d['gun'].get(p.get('gun')) or {}).get('attack_parameters') or {}
+            if a.get('range'): ranges[n] = [a['range'], num(a.get('min_range')), num(a.get('turn_range'), 1)]
+    pol = d.get('airborne-pollutant', {}); ps = d['map-settings']['map-settings']['pollution']
+    style = d['gui-style']['default']; graph = style['graph']
+    c = lambda v: [*color(v), round((v.get('a', 255) if isinstance(v, dict) else (v + [255])[3]) / (255 if max(v.values() if isinstance(v, dict) else v) > 1 else 1), 3)]
+    g |= {'icons': icons, 'techs': tech, 'names': names, 'words': words(o.game), 'ranges': ranges, 'ports': {n: [num(p.get('logistics_radius')), num(p.get('construction_radius'))] for n, p in d['roboport'].items()},
+          'pollution': {'min': ps['min_to_show_per_chunk'], 'max': ps['expected_max_per_chunk'], 'colors': {n: c(p['chart_color']) for n, p in pol.items()}, 'on': {n: p.get('pollutant_type', 'pollution') for n, p in d.get('planet', {}).items()}},
+          'lines': [color(v) for v in graph['line_colors']], 'turret': color(d['utility-constants']['default']['chart']['turret_range_color']),
+          'logistic': list(load('__core__/graphics/visualization-logistic-radius.png').getpixel((5, 5))[:3]), 'construction': list(load('__core__/graphics/visualization-construction-radius.png').getpixel((5, 5))[:3])}
+    json.dump(g, open(o.out + '/gui.json', 'w', encoding='utf8'), separators=(',', ':')); print(f'{len(tech)} technologies, {len(icons)} more icons, the window skin and fonts')
+if __name__ == '__main__': main()

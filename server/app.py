@@ -24,7 +24,18 @@ ALT = {'assembling-machine', 'furnace', 'rocket-silo', 'container', 'logistic-co
 EXTRAS = (os.environ.get('EXTRAS') or 'on').strip().lower() not in ('off', '0', 'false', 'no')
 MAX_VIEWERS = 200
 REG = 16   # chunks per overview picture side
+# Windows and overlays: how many numbers each one takes, and how often it is read while somebody has it open
+WINDOWS = {'power': (4, 1.5), 'graph': (4, 5), 'research': (0, 2), 'techs': (0, 25), 'trains': (0, 2), 'train': (1, 1), 'platforms': (0, 2), 'pollution': (1, 20), 'marks': (1, 2)}
+TURRETS = {'ammo-turret', 'electric-turret', 'fluid-turret', 'artillery-turret'}
+def windows(v):
+    out = []
+    for k, *a in v or []:
+        if len(out) > 7 or k not in WINDOWS or len(a) != WINDOWS[k][0] or not all(isinstance(q, (int, float)) and abs(q) < 3e6 for q in a): raise ValueError
+        if k in ('power', 'graph') and int(a[3]) not in range(1, 10): raise ValueError
+        out.append((k, *[int(q) if i != 1 and i != 2 else round(float(q), 1) for i, q in enumerate(a)]))
+    return out
 
+COLORS = range(18)      # the game's graphs have 18 line colours
 class World:
     def __init__(s):
         s.sp = json.load(open(ROOT + '/cache/sprites/sprites.json'))
@@ -36,6 +47,7 @@ class World:
         s.seed, s.fresh, s.proc = None, True, None
         s.playing, s.slow, s.free, s.turn, s.only, s.cost, s.ahead = 1, False, 0.0, asyncio.Lock(), set(), {}, 0
         s.alts, s.told = set(), set()
+        s.marks, s.shown = {}, {}
     async def ask(s, cmd, now=False, later=False):
         """Every question to the game goes through here. It pays for its cost with a pause before the next one."""
         if now: raw = await s.live.call(cmd)
@@ -78,6 +90,8 @@ class World:
         for known, kinds in ((s.alts, ALT),):
             cells = {(key[0], int(e[1] // 16), int(e[2] // 16)) for e in d['e'] or [] if not e[5] and s.sp['types'].get(n[e[0]]) in kinds}
             known.difference_update({(key[0], key[1] * 2 + a, key[2] * 2 + b) for a in (0, 1) for b in (0, 1)} - cells); known |= cells
+        kinds = [(s.sp['types'].get(n[e[0]]), e) for e in d['e'] or [] if not e[5]]
+        s.marks[key] = ([[n[e[0]], e[1], e[2], e[3]] for t, e in kinds if t in TURRETS or t == 'roboport'], [(e[1], e[2]) for t, e in kinds if t == 'electric-pole'])
         old = s.chunks.get(key)
         s.chunks[key] = (gz, ground.reshape(32, 32, 3) if len(ground) == 1024 else None, boxes, (old[3] + 1) if old else int(time.time()))
         for dx in (-1, 0, 1):
@@ -101,7 +115,7 @@ class World:
     async def refresh_surfaces(s):
         sf = json.loads(await s.ask('lm_surfaces')); seed = next((q['seed'] for q in sf if q['i'] == 1), 0)
         if seed != s.seed:
-            s.seed, s.chunks, s.regions, s.todo, s.surfaces = seed, {}, {}, {}, []
+            s.seed, s.chunks, s.regions, s.todo, s.surfaces, s.marks, s.shown = seed, {}, {}, {}, [], {}, {}
             for k, gz in s.db.execute('select k, gz from c where k like ?', (f'{seed}:%',)): s.digest(tuple(map(int, k.split(':')[1:])), gz)
         sf = [{k: v for k, v in q.items() if k != 'seed'} for q in sf]
         if sf != s.surfaces:
@@ -169,6 +183,51 @@ class World:
                 if len(s.told) > 50000: s.told.clear()
             except asyncio.CancelledError: raise
             except Exception: await asyncio.sleep(1)
+    async def look(s, k):
+        """What one window shows, as text."""
+        kind, *a = k
+        if kind == 'marks': return json.dumps([m for q, v in s.marks.items() if q[0] == a[0] for m in v[0]], separators=(',', ':'))
+        if kind == 'pollution':
+            blocks, out = {(x // 12, y // 8) for f, x, y in s.chunks if f == a[0]}, []
+            for x, y in sorted(blocks): out += json.loads(await s.ask(f'lm_pollution {a[0]} {x * 12} {y * 8} {x * 12 + 11} {y * 8 + 7}'))
+            return json.dumps(out, separators=(',', ':'))
+        if kind == 'techs': return '{' + ','.join(t for t in [(await s.ask(f'lm_techs {i}'))[1:-1] for i in range(8)] if t) + '}'
+        if kind in ('power', 'graph'):
+            poles = [p for q, v in s.marks.items() if q[0] == a[0] for p in v[1]]
+            if not poles: return '{"gone":true}'
+            x, y = min(poles, key=lambda p: (p[0] - a[1]) ** 2 + (p[1] - a[2]) ** 2)
+            if kind == 'power': return await s.ask(f'lm_power {a[0]} {x} {y} {a[3]}')
+            now = s.shown.get(('power', *a)); out = [{}, {}, {}]
+            if not now or a[3] == 9: return ''
+            for i, l in enumerate(json.loads(now[1]).get('lists') or []):
+                names = [q[0] for q in sorted(l or [], key=lambda q: -q[1])[:len(COLORS)]]
+                for n in range(0, len(names), 3): out[i] |= {q: [] for q in names[n:n + 3]}
+                for n in range(0, len(names), 3):
+                    for p in (1, 151):
+                        got = json.loads(await s.ask(f"lm_flow {a[0]} {x} {y} {a[3]} {('input', 'output', 'storage')[i]} {p} {p + 149} 3 {' '.join(names[n:n + 3])}"))
+                        for q, r in zip(names[n:n + 3], got): out[i][q] += r
+            return json.dumps(out, separators=(',', ':'))
+        return await s.ask(' '.join(map(str, ('lm_' + kind, *a))))
+    async def panels(s):
+        """Only what somebody has open is ever asked; several people looking at the same thing cost no more than one."""
+        async def one(k):
+            try:
+                old = s.shown.get(k); text = await s.look(k)
+                if text and k[0] != 'graph' or text: s.shown[k] = (time.time(), text)
+                if text and (not old or old[1] != text):
+                    for ws, c in list(s.clients.items()):
+                        if k in c.get('w', ()): c['got'].add(k); await s.push(ws, f'{{"type":"win","k":{json.dumps(k)},"d":{text}}}')
+            except asyncio.CancelledError: raise
+            except Exception as e: print('Window', k[0], repr(e)[:200], flush=True); s.shown.pop(k, None); await asyncio.sleep(2)
+        busy = {}
+        while True:
+            now, want = time.time(), {k for c in s.clients.values() for k in c.get('w', ())}
+            for k in [k for k in s.shown if k not in want and now - s.shown[k][0] > 60]: s.shown.pop(k)
+            for k in want:
+                for ws, c in list(s.clients.items()):      # somebody else already has this open
+                    if k in c.get('w', ()) and k not in c['got'] and k in s.shown: c['got'].add(k); await s.push(ws, f'{{"type":"win","k":{json.dumps(k)},"d":{s.shown[k][1]}}}')
+                if (s.online or k[0] == 'marks') and k not in busy and now - s.shown.get(k, (0,))[0] > WINDOWS[k[0]][1]: busy[k] = asyncio.create_task(one(k)); busy[k].add_done_callback(lambda _, k=k: busy.pop(k, None))
+            await asyncio.sleep(.15)
     async def alt(s): await s.squares('alt', 'a', s.alts, 8)
     async def labels(s):
         last = None
@@ -277,12 +336,12 @@ async def ws(rq):
         async for m in s:
             if m.type != WSMsgType.TEXT: continue
             try:
-                d = json.loads(m.data); v = d.get('v'); c = {'s': int(d['s']), 'x': int(d['x']), 'y': int(d['y']), 'v': [int(q) for q in v] if v else None, 'a': EXTRAS and bool(d.get('a'))}
+                d = json.loads(m.data); v = d.get('v'); c = {'s': int(d['s']), 'x': int(d['x']), 'y': int(d['y']), 'v': [int(q) for q in v] if v else None, 'a': EXTRAS and bool(d.get('a')), 'w': windows(d.get('w')) if EXTRAS else [], 'got': set()}
                 if v and len(v) != 4 or any(abs(q) > 40000 for q in (c['s'], c['x'], c['y'], *(c['v'] or ()))): raise ValueError
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError): break
             if s not in w.clients: break
             if c['s'] != w.clients[s]['s'] or d.get('list'): w.told = {t for t in w.told if t[1] is not s}
-            w.clients[s] = c
+            c['got'] = w.clients[s].get('got', set()) & set(c['w']); w.clients[s] = c
             if d.get('list'): await s.send_json({'type': 'index', 's': int(d['s']), 'c': [[k[1], k[2], c[3]] for k, c in w.chunks.items() if k[0] == int(d['s'])]})
     finally: w.clients.pop(s, None); w.told = {t for t in w.told if t[1] is not s}
     return s
@@ -313,7 +372,7 @@ async def sprite(rq):
     if not os.path.isfile(f): raise web.HTTPNotFound()
     return web.FileResponse(f)
 async def life(app):
-    w = app[W]; ts = [asyncio.create_task(f()) for f in (w.poll, w.positions, w.alt, w.crawl, w.labels, w.moving, w.stats)]; yield
+    w = app[W]; ts = [asyncio.create_task(f()) for f in (w.poll, w.positions, w.alt, w.crawl, w.labels, w.moving, w.stats, w.panels)]; yield
     for t in ts: t.cancel()
 @web.middleware
 async def fresh(rq, handler):
@@ -323,6 +382,6 @@ async def fresh(rq, handler):
 async def make():
     app = web.Application(middlewares=[fresh]); app[W] = World(); app[PACKS] = asyncio.Semaphore(2); app.cleanup_ctx.append(life)
     app.add_routes([web.get('/', index), web.get('/ws', ws), web.get(r'/chunk/{s:\d+}/{x:-?\d+}/{y:-?\d+}', chunk), web.get(r'/area/{s:\d+}/{x:-?\d+}/{y:-?\d+}', area), web.get(r'/region/{s:\d+}/{x:-?\d+}/{y:-?\d+}', region),
-                    web.static('/web', ROOT + '/web'), web.get(r'/sprites/{v:[0-9a-f]+}/{f:[a-z0-9]+\.(?:webp|json)}', sprite)])
+                    web.static('/web', ROOT + '/web'), web.get(r'/sprites/{v:[0-9a-f]+}/{f:[a-z0-9]+\.(?:webp|json|ttf)}', sprite)])
     return app
 if __name__ == '__main__': web.run_app(make(), host=CFG['web_host'], port=CFG['web_port'])

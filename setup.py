@@ -38,8 +38,10 @@ shutil.copytree(mods, R + '/mods')     # the game may rewrite its mod list, so i
 open(R + '/config.ini', 'w').write(f'[path]\nread-data={os.path.abspath(game)}/data\nwrite-data={R}\n'.replace('\\', '/'))
 print('Reading the game and its mods...', flush=True)
 subprocess.run([os.path.join(game, EXE), '--config', R + '/config.ini', '--mod-directory', R + '/mods', '--dump-data'], check=True, stdout=subprocess.DEVNULL)
+subprocess.run([os.path.join(game, EXE), '--config', R + '/config.ini', '--mod-directory', R + '/mods', '--dump-prototype-locale'], check=True, stdout=subprocess.DEVNULL)     # names, as the game shows them
 print('Preparing graphics, about a minute...', flush=True)
 subprocess.run([sys.executable, H + '/tools/build_sprites.py', '--game', game, '--mods', R + '/mods', '--dump', R + '/script-output/data-raw-dump.json', '--out', H + '/cache/sprites'], check=True)
+subprocess.run([sys.executable, H + '/tools/build_gui.py', '--game', game, '--mods', R + '/mods', '--dump', R + '/script-output', '--out', H + '/cache/sprites'], check=True)
 shutil.rmtree(R, ignore_errors=True)
 c = H + '/config.json'
 if not os.path.exists(c): json.dump({'rcon_host': '127.0.0.1', 'rcon_port': 27015, 'rcon_password': secrets.token_hex(12), 'web_host': '127.0.0.1', 'web_port': 8090}, open(c, 'w'), indent=2)

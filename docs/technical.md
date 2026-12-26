@@ -6,6 +6,8 @@
 | [`server/app.py`](../server/app.py) | Asks the game what changed, remembers explored chunks, pushes changes to browsers. |
 | [`web/map.js`](../web/map.js) | Draws everything with WebGL 2. No libraries. |
 | [`tools/build_sprites.py`](../tools/build_sprites.py) | Picks the right pictures out of the game and its mods and packs them into sheets. |
+| [`tools/build_gui.py`](../tools/build_gui.py) | Takes the game's window skin, fonts, icons, names and wording for the windows. |
+| [`web/windows.js`](../web/windows.js) | The windows and overlays. A window is only asked for while somebody has it open, and any number of viewers cost the game no more than one. |
 | [`tools/patch_save.py`](../tools/patch_save.py) | Puts the script into a save. |
 
 ## What is asked, and how often
@@ -40,7 +42,7 @@ From the environment, or from `config.json`; the environment wins.
 | `RCON_PASSWORD` or `RCON_PASSWORD_FILE` | `rcon_password` | |
 | `WEB_HOST` | `web_host` | `127.0.0.1` |
 | `WEB_PORT` | `web_port` | `8090` |
-| `EXTRAS` | | `on`; `off` disables alt mode |
+| `EXTRAS` | | `on`; `off` disables alt mode, the windows and the overlays |
 
 For Docker, `.env` takes `FACTORIO_DATA` and `MAP_PORT`.
 

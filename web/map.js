@@ -33,8 +33,8 @@ layout(location=0) in vec4 ab; uniform vec2 org, scr; uniform float zoom, thick;
 void main(){ vec2 a = ab.xy * zoom, b = ab.zw * zoom, n = normalize(vec2(a.y - b.y, b.x - a.x)); e = float(gl_VertexID & 1) * 2. - 1.;
  vec2 p = org + (gl_VertexID > 1 ? b : a) + n * e * thick; gl_Position = vec4(p / scr * 2. - 1., 0, 1); gl_Position.y *= -1.; }`))
 gl.attachShader(wp, sh(gl.FRAGMENT_SHADER, `#version 300 es
-precision mediump float; in float e; out vec4 o; void main(){ float a = 1. - smoothstep(.4, 1., abs(e)); o = vec4(vec3(.62, .36, .17) * a, a); }`))
-gl.linkProgram(wp); const wu = Object.fromEntries(['org', 'scr', 'zoom', 'thick'].map(n => [n, gl.getUniformLocation(wp, n)]))
+precision mediump float; uniform vec4 tone; in float e; out vec4 o; void main(){ float a = (1. - smoothstep(.4, 1., abs(e))) * tone.a; o = vec4(tone.rgb * a, a); }`))
+gl.linkProgram(wp); const wu = Object.fromEntries(['org', 'scr', 'zoom', 'thick', 'tone'].map(n => [n, gl.getUniformLocation(wp, n)]))
 const STRIDE = 13, BYTES = 52
 function mesh() { const vao = gl.createVertexArray(), b = gl.createBuffer(); return {vao, b, runs: []} }
 function bindAt(m, first) {
@@ -203,6 +203,7 @@ function things(c) {
     if (p.m) put(on(L.obj), p.m, x, y, 1, s.cs ? s.cs[Math.floor((e.v || 0) / 100) % s.cs.length] ?? s.cs[0] : e.p < 0 ? c.d.c[-e.p - 1] : (e.p && owners.get(e.p)) || (s.c ?? owners.get(0) ?? ORANGE))
     if (t === 'inserter') { const a = get(s, k + 't'); if (a?.b) put(on(L.top), a.b, x, y) }
   }
+  c.poles = es.filter(e => !e.g && S.ents[e.n]?.t === 'electric-pole').map(e => [e.x, e.y])
   const D = arr(c.d.d); for (let i = 0; i < D.length; i += 4) {
     const s = S.ents[c.d.n[D[i]]]; if (!s) continue; const n = Object.keys(s.v).length, X = D[i + 1], Y = D[i + 2]
     for (let j = 0; j < Math.min(D[i + 3], 6); j++) { const h = hash(X * 9 + j, Y), p = get(s, h % n); if (!p) continue; const x = X - ox + ((h >> 8) & 255) / 255, y = Y - oy + ((h >> 16) & 255) / 255; if (p.s) put(on(L.dec), p.s, x, y, .5); if (p.b) put(on(s.flat ? L.decal : L.dec), p.b, x, y) }
@@ -230,12 +231,12 @@ cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId
 cv.onpointermove = e => {
   const p = pts.get(e.pointerId); if (!p) return
   const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy); const now = performance.now()
-  if (moved > 4) setFollow(null)
+  if (moved > 4) { setFollow(null); X?.free() }
   if (pts.size === 1) { cam.x -= dx / cam.z; cam.y -= dy / cam.z; const dt = Math.max(8, now - lastMove); cam.vx = -dx / dt; cam.vy = -dy / dt }
   else { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) { zoomAt(d / pinch, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); cam.z = cam.tz } pinch = d; cam.x -= dx / 2 / cam.z; cam.y -= dy / 2 / cam.z }
   lastMove = now
 }
-cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pinch = 0; if (!pts.size) cv.classList.remove('drag'); if (performance.now() - lastMove > 60) cam.vx = cam.vy = 0 }
+cv.onpointerup = cv.onpointercancel = e => { pts.delete(e.pointerId); pinch = 0; if (!pts.size) cv.classList.remove('drag'); if (e.type === 'pointerup' && moved < 5 && !pts.size) tap(e.clientX, e.clientY); if (performance.now() - lastMove > 60) cam.vx = cam.vy = 0 }
 function zoomAt(f, x, y) { cam.tz = clampZ(cam.tz * f); cam.ax = x - innerWidth / 2; cam.ay = y - innerHeight / 2 }
 cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0016)), e.clientX, e.clientY) }, {passive: false})
 const keys = new Set(); onkeydown = e => { keys.add(e.key.toLowerCase()); if (e.key === '+' || e.key === '=') zoomAt(1.5, innerWidth / 2, innerHeight / 2); if (e.key === '-') zoomAt(1 / 1.5, innerWidth / 2, innerHeight / 2) }; onkeyup = e => keys.delete(e.key.toLowerCase()); onblur = () => keys.clear()
@@ -284,6 +285,27 @@ function overlay(l, bx, by, X0, Y0, X1, Y1) {
     }
   }
 }
+// ---- windows and overlays (web/windows.js): the map only draws the shapes they hand over ----
+let X = null; const shapes = {fill: mesh(), v: -1, lines: []}
+function veil(sx, sy, Z) {
+  if (!X) return; const o = X.shapes(surf)
+  if (o.v !== shapes.v) {
+    shapes.v = o.v; const l = new List(256), x0 = shapes.x = Math.floor(cam.x), y0 = shapes.y = Math.floor(cam.y)
+    for (const r of o.rects) l.add(r[0] - x0, r[1] - y0, r[2], r[3], 0, 0, 0, 0, r[4], r[5], r[6], r[7], -1)
+    upload(shapes.fill, l, gl.STATIC_DRAW); for (const q of shapes.lines) { gl.deleteBuffer(q.b); gl.deleteVertexArray(q.vao) }
+    shapes.lines = o.lines.map(q => { const m = {vao: gl.createVertexArray(), b: gl.createBuffer(), n: q.seg.length / 4, tone: q.tone, thick: q.thick}; gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.b)
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(q.seg.map((v, i) => v - (i % 2 ? y0 : x0))), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0); gl.vertexAttribDivisor(0, 1); return m })
+  }
+  draw(shapes.fill, sx(shapes.x), sy(shapes.y)); if (!shapes.lines.length) return X.after()
+  gl.useProgram(wp); gl.uniform2f(wu.scr, W, H); gl.uniform1f(wu.zoom, Z); gl.uniform2f(wu.org, sx(shapes.x), sy(shapes.y))
+  for (const m of shapes.lines) { gl.uniform4f(wu.tone, ...m.tone); gl.uniform1f(wu.thick, m.thick * R); gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.n) }
+  gl.useProgram(prog); X.after()
+}
+function tap(px, py) {
+  if (!X || !extras) return; const x = (px - innerWidth / 2) / cam.z + cam.x, y = (py - innerHeight / 2) / cam.z + cam.y, r = Math.max(2.5, 14 / cam.z)
+  const t = live().trains.filter(q => q.s === surf && q.t).map(q => [Math.hypot(q.x - x, q.y - y), q]).sort((a, b) => a[0] - b[0])[0]; if (t?.[0] < r) return X.train(t[1].t)
+  if (cam.z < 6) return; const c = chunks.get(K(Math.floor(x / 32), Math.floor(y / 32))), p = c?.poles?.find(q => Math.abs(q[0] - x) < 1.1 && Math.abs(q[1] - y) < 1.1); if (p) X.power(p[0], p[1])
+}
 const css = c => `rgb(${c.map(v => Math.round(v * 255))})`, tags = new Map(), chips = new Map()
 function setFollow(id) { follow = id; for (const [i, b] of chips) b.classList.toggle('on', i === id); if (id !== null) { cam.vx = cam.vy = 0; if (cam.tz < 14) { cam.tz = 28; cam.ax = cam.ay = 0 } } }
 function people(ps) {
@@ -324,7 +346,7 @@ function prepare(c, until) {
 }
 const layer = (vis, k, sx, sy) => { for (const c of vis) { const m = c.m?.[k]; if (m) draw(m, sx(c.cx * 32), sy(c.cy * 32)) } }
 function cables(vis, w, h, Z, sx, sy) {
-  gl.useProgram(wp); gl.uniform2f(wu.scr, w, h); gl.uniform1f(wu.zoom, Z); gl.uniform1f(wu.thick, Math.max(Z < 8 ? .7 : 1.1, Z * .035))
+  gl.useProgram(wp); gl.uniform2f(wu.scr, w, h); gl.uniform1f(wu.zoom, Z); gl.uniform4f(wu.tone, .62, .36, .17, 1); gl.uniform1f(wu.thick, Math.max(Z < 8 ? .7 : 1.1, Z * .035))
   for (const c of vis) if (c.wire?.n) { gl.uniform2f(wu.org, sx(c.cx * 32), sy(c.cy * 32)); gl.bindVertexArray(c.wire.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, c.wire.n) }
   gl.useProgram(prog)
 }
@@ -470,12 +492,13 @@ function frame(now) {
     for (const v of st.trains) if (v.s === surf) dl[1].add(v.x - bx - k / 2, v.y - by - k / 2, k, k, 0, 0, 0, 0, 1, .85, .3, 1, -1)
     upload(dyn[1], dl[1], gl.STREAM_DRAW); draw(dyn[1], sx(bx), sy(by))
   }
+  veil(sx, sy, Z)
   if (chunks.size > KEEP) for (const [k, c] of chunks) if (now - c.used > 5000 && !c.busy) { drop(c); chunks.delete(k) }
   fill(close)
   labels()
   ab.classList.toggle('far', altOn && cam.z < ALTZ)
   people(st.players)
-  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altSeen()].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
+  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altSeen(), JSON.stringify(X?.wants() ?? [])].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }
 setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}/${cam.y.toFixed(1)}/${cam.z.toFixed(3)}`)
   for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : KEEP > 900 && k.endsWith('h.webp') ? Infinity : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
@@ -484,7 +507,7 @@ setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}
 let sock, worlds = []
 function tell(list) {   // the area is only sent when close enough to see enemies and robots
   const w = innerWidth / 2 / cam.z, h = innerHeight / 2 / cam.z, f = v => Math.floor(v / 32)
-  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altSeen(), list}))
+  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altSeen(), w: X?.wants() ?? [], list}))
 }
 const title = s => s.platform ? s.platform + (s.at ? ' · ' + s.at[0].toUpperCase() + s.at.slice(1) : '') : (s.name[0].toUpperCase() + s.name.slice(1)).replace(/[-_]/g, ' ')
 function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
@@ -504,13 +527,14 @@ function connect() {
     const m = JSON.parse(e.data)
     if (m.type === 'state') { const n = performance.now(); if (snaps.length) { gap += (Math.min(1000, n - snaps.at(-1).at) - gap) * .1; DELAY = Math.max(350, gap * 1.8) } snaps.push({at: n, tick: m.tick, players: arr(m.players), trains: arr(m.trains), cars: arr(m.cars)}); if (snaps.length > 12) snaps.splice(0, snaps.length - 12) }
     else if (m.type === 'live') { if (m.s === surf) { herd.push({at: performance.now(), g: arr(m.g), m: new Map(arr(m.m).map((o, i) => [o[0] || 'x' + i, o]))}); if (herd.length > 8) herd.shift() } }
-    else if (m.type === 'extras') { extras = m.v; document.body.classList.toggle('plain', !m.v); if (!m.v) alts.clear() }
+    else if (m.type === 'extras') { extras = m.v; document.body.classList.toggle('plain', !m.v); if (!m.v) { alts.clear(); X?.off() } }
     else if (m.type === 'alt') { if (m.s === surf) for (const [x, y, l] of m.c) { l.at = [x, y]; alts.set(K(x, y), l) } }
     else if (m.type === 'labels') {
       signs = arr(m.tags).map(t => [t[0], t[1], t[2], String(t[3]).replace(/\[(?:item|entity|fluid|virtual-signal|technology|recipe|planet|quality|tile|img|space-location|color|\/color|font|\/font)[^\]]*\]/g, '').trim(), t[4]]).filter(t => t[3])
       const was = [...owners].join(); owners.clear(); for (const c of arr(m.colors)) owners.set(c[0], c.slice(1)); if ([...owners].join() !== was) { for (const c of chunks.values()) if (c.g && c.tint) c.rev = -2; for (const a of areas.values()) a.v = 0 }
     }
-    else if (m.type === 'stats') { nums = m; board() }
+    else if (m.type === 'win') X?.got(m.k, m.d)
+    else if (m.type === 'stats') { nums = m; board(); X?.numbers(m.game) }
     else if (m.type === 'chunk') seen(...m.c)
     else if (m.type === 'index') { if (m.s === surf) m.c.forEach(c => seen(...c)) }
     else if (m.type === 'surfaces') { worlds = m.surfaces; if (worlds.length && !worlds.some(s => s.i === surf)) go(1); bar() }
@@ -539,3 +563,4 @@ function board() {
 }
 board()
  window.cam = cam; window.go = go; stats.areas = areas; connect(); requestAnimationFrame(frame)
+import(`/web/windows.js${new URL(import.meta.url).search}`).then(async m => { X = await m.start({S, SPRITES, cam, cv, live, setFollow, go: (...a) => { setFollow(null); go(...a) }, surf: () => surf, worlds: () => worlds, near: z => { cam.tz = Math.max(cam.tz, z); cam.ax = cam.ay = 0 }}); if (!extras) X.off() })

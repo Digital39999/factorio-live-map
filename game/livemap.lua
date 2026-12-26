@@ -189,7 +189,7 @@ local function state()
     end
   end
   for _, t in pairs(game.train_manager.get_trains{}) do
-    for _, w in pairs(t.carriages) do local v = vehicle(w); v.s = w.surface_index; v.sp = r2(t.speed); out.trains[#out.trains + 1] = v end
+    for _, w in pairs(t.carriages) do local v = vehicle(w); v.s = w.surface_index; v.sp = r2(t.speed); v.t = t.id; out.trains[#out.trains + 1] = v end
   end
   local cars = store().cars
   for k, e in pairs(cars) do
@@ -325,6 +325,128 @@ function M.add_commands()
       lines[#lines + 1] = "[" .. table.concat(o, ",") .. "]"
     end
     rcon.print(table.concat(lines, "\n"))
+  end)
+  -- windows: only asked while somebody has one open
+  local PREC = {}
+  for i, n in pairs{"five_seconds","one_minute","ten_minutes","one_hour","ten_hours","fifty_hours","two_hundred_fifty_hours","one_thousand_hours"} do PREC[i] = defines.flow_precision_index[n] end
+  local function network(s, x, y)
+    s, x, y = game.surfaces[tonumber(s)], tonumber(x), tonumber(y)
+    local e = s and s.find_entities_filtered{type = "electric-pole", area = {{x - 0.6, y - 0.6}, {x + 0.6, y + 0.6}}, force = "player", limit = 1}[1]
+    return e, e and e.electric_network_statistics
+  end
+  command("lm_power", function(q)
+    local s, x, y, p = q:match("^(%d+) (%S+) (%S+) (%d)$")
+    local e, st = network(s, x, y)
+    if not st then reply{gone = true}; return end
+    local out, f = {id = e.electric_network_id, tick = game.tick, lists = {}}, try(function() return e.electric_network.parent_network.flow_last_tick end)
+    if f then out.flow = {}; for k, v in pairs(f) do out.flow[k] = v end end
+    for i, k in pairs{"input", "output", "storage"} do
+      local l = {}
+      for n in pairs(st[k .. "_counts"]) do
+        local at = PREC[tonumber(p)]
+        l[#l + 1] = {n, at and st.get_flow_count{name = n, category = k, precision_index = at, count = false} or st[k .. "_counts"][n], st.get_flow_count{name = n, category = k, precision_index = at or PREC[1], count = true}}
+      end
+      out.lists[i] = l
+    end
+    reply(out)
+  end)
+  -- a stretch of the graph for a few names, newest first
+  command("lm_flow", function(q)
+    local s, x, y, p, k, a, b, by, names = q:match("^(%d+) (%S+) (%S+) (%d) (%l+) (%d+) (%d+) (%d+) (.+)$")
+    local _, st = network(s, x, y); local out = {}
+    if st then for n in names:gmatch("%S+") do
+      local l = {}
+      for i = tonumber(a), tonumber(b), tonumber(by) do l[#l + 1] = string.format("%.4g", st.get_flow_count{name = n, category = k, precision_index = PREC[tonumber(p)], sample_index = i, count = false}) end
+      out[#out + 1] = "[" .. table.concat(l, ",") .. "]"
+    end end
+    rcon.print("[" .. table.concat(out, ",") .. "]")
+  end)
+  command("lm_research", function()
+    local f, out = game.forces.player, {queue = {}, progress = 0}
+    for _, t in pairs(f.research_queue or {}) do out.queue[#out.queue + 1] = {t.name, t.level, t.research_unit_count, r2(t.saved_progress or 0)} end
+    if f.current_research then out.progress = math.floor(f.research_progress * 10000) / 10000; out.bonus = r2(f.laboratory_speed_modifier or 0); out.prod = r2(f.laboratory_productivity_bonus or 0) end
+    reply(out)
+  end)
+  -- part 0-7 of all technologies: 2 = done, 1 = can be started, 0 = not yet, then the level
+  command("lm_techs", function(q)
+    local part, i, out = tonumber(q) or 0, 0, {}
+    for n, t in pairs(game.forces.player.technologies) do
+      i = i + 1
+      if i % 8 == part and (t.enabled or t.visible_when_disabled) then
+        local v = t.researched and 2 or 1
+        if v == 1 then for _, r in pairs(t.prerequisites) do if not r.researched then v = 0; break end end end
+        out[#out + 1] = '"' .. n .. '":[' .. v .. "," .. t.level .. "," .. r2(t.saved_progress or 0) .. "," .. (try(function() return t.research_unit_count end) or 0) .. "]"
+      end
+    end
+    rcon.print("{" .. table.concat(out, ",") .. "}")
+  end)
+  local STATE = {}; for k, v in pairs(defines.train_state) do STATE[v] = k end
+  local PSTATE = {}; for k, v in pairs(defines.space_platform_state) do PSTATE[v] = k end
+  local function goods(l) local o = {}; for _, c in pairs(l) do o[#o + 1] = {c.name, c.count, c.quality ~= "normal" and c.quality or nil} end; return o end
+  local function plan(sch)
+    if not sch then return nil end
+    local o = {current = sch.current, records = {}}
+    for i, r in pairs(sch.records) do
+      local w = {}
+      for _, c in pairs(r.wait_conditions or {}) do
+        local n = c.condition
+        w[#w + 1] = {t = c.type, both = c.compare_type == "and", ticks = c.ticks, station = c.station, planet = c.planet, damage = c.damage,
+          sig = n and n.first_signal and n.first_signal.name, kind = n and n.first_signal and n.first_signal.type, op = n and n.comparator, n = n and n.constant, sig2 = n and n.second_signal and n.second_signal.name}
+      end
+      o.records[i] = {name = r.station, temporary = r.temporary or nil, w = w}
+      if i >= 40 then break end
+    end
+    return o
+  end
+  command("lm_trains", function()
+    local out = {}
+    for _, t in pairs(game.train_manager.get_trains{force = "player"}) do
+      local sch, l = t.schedule, t.front_stock
+      out[#out + 1] = {i = t.id, n = #t.carriages, st = STATE[t.state], manual = t.manual_mode or nil, group = t.group ~= "" and t.group or nil,
+        to = sch and sch.records[sch.current] and sch.records[sch.current].station or nil, x = l and r2(l.position.x), y = l and r2(l.position.y), s = l and l.surface_index}
+      if #out >= 200 then break end
+    end
+    reply(out)
+  end)
+  command("lm_train", function(q)
+    local t = game.train_manager.get_train_by_id(tonumber(q)); if not t then reply{gone = true}; return end
+    local out, fuel = {i = t.id, st = STATE[t.state], manual = t.manual_mode, group = t.group, speed = math.floor(math.abs(t.speed) * 2160) / 10, plan = plan(t.schedule), cars = {}}, {}
+    out.at = t.station and t.station.backer_name or nil
+    for _, c in pairs(t.carriages) do out.cars[#out.cars + 1] = {c.name, c.type} end
+    out.items = goods(t.get_contents()); out.fluids = {}
+    for n, v in pairs(t.get_fluid_contents()) do out.fluids[#out.fluids + 1] = {n, math.floor(v)} end
+    for _, side in pairs(t.locomotives) do for _, l in pairs(side) do local inv = l.get_fuel_inventory(); if inv then for _, c in pairs(inv.get_contents()) do fuel[c.name] = (fuel[c.name] or 0) + c.count end end end end
+    out.fuel = {}; for n, v in pairs(fuel) do out.fuel[#out.fuel + 1] = {n, v} end
+    local p = t.path
+    if p then
+      out.left = math.floor(p.total_distance - p.travelled_distance); out.path = {}
+      local step = math.max(1, math.ceil((p.size - p.current) / 150))
+      for i = p.current, p.size, step do local r = p.rails[i]; if r and r.valid then out.path[#out.path + 1] = r.position.x; out.path[#out.path + 1] = r.position.y end end
+    end
+    reply(out)
+  end)
+  command("lm_platforms", function()
+    local out = {}
+    for _, p in pairs(game.forces.player.platforms) do if p.valid then
+      local hub, c = p.hub, p.space_connection
+      local inv = hub and hub.get_inventory(defines.inventory.hub_main)
+      local l = inv and inv.get_contents() or {}; table.sort(l, function(a, b) return a.count > b.count or a.count == b.count and a.name < b.name end)
+      while #l > 60 do l[#l] = nil end
+      out[#out + 1] = {i = p.index, name = p.name, st = PSTATE[p.state], paused = p.paused or nil, at = p.space_location and p.space_location.name, last = p.last_visited_space_location and p.last_visited_space_location.name,
+        from = c and c.from.name, to = c and c.to.name, far = c and r2(p.distance), long = c and c.length, speed = math.floor((p.speed or 0) * 600) / 10, mass = math.floor(p.weight / 1000), s = p.surface and p.surface.index,
+        damage = try(function() return #p.damaged_tiles end) or 0, plan = plan(p.schedule), items = goods(l)}
+    end end
+    reply(out)
+  end)
+  -- pollution of the chunks in a block: x, y, amount
+  command("lm_pollution", function(q)
+    local s, x1, y1, x2, y2 = q:match("^(%d+) (-?%d+) (-?%d+) (-?%d+) (-?%d+)$")
+    s = game.surfaces[tonumber(s)]; local out, f = {}, game.forces.player
+    if s and s.pollutant_type then for y = tonumber(y1), tonumber(y2) do for x = tonumber(x1), tonumber(x2) do
+      local v = s.get_pollution({x * 32, y * 32})
+      if v >= 1 and f.is_chunk_charted(s, {x, y}) then out[#out + 1] = x .. "," .. y .. "," .. math.floor(v) end
+    end end end
+    rcon.print("[" .. table.concat(out, ",") .. "]")
   end)
   -- several chunks in one go; the first line says how many people are playing, so the map knows how gentle to be
   command("lm_many", function(q)
