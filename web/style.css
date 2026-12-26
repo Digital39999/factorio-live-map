@@ -74,3 +74,15 @@ body.plain .extra{display:none!important}
 .g-info2{max-height:70vh;width:100%}.g-kv{justify-content:space-between;flex-wrap:nowrap}.g-tight{gap:0}.red{color:#ff7a6e!important}.green{color:#73e07c!important}.g-stack{display:flex;flex-direction:column;gap:8px;min-height:0}.g-three.two{grid-template-columns:1fr 1fr}.two .g-rows{height:400px}
 .nets>:first-child{flex:0 0 380px!important}.g-log{height:470px}.g-ev{display:flex!important;width:100%;gap:8px;align-items:center;text-align:left;padding:5px 8px!important;white-space:normal!important}button.g-ev:hover{background:#ffffff18!important}.g-ev em{font-style:normal;opacity:.6}.g-gap{width:24px;height:24px}.grow{overflow-wrap:anywhere}
 #signs .say{white-space:pre-wrap;max-width:260px;background:#15171be6;text-align:center}.small.g-win .nets>*{flex:none!important}.small .g-three.two{grid-template-columns:1fr}
+
+/* loading signs */
+@keyframes spin{to{transform:rotate(1turn)}}@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(350%)}}@keyframes come{from{opacity:0}}
+.spin{display:none;flex:none;width:14px;height:14px;border:2px solid #ffffff38;border-top-color:#f2a33a;border-radius:50%;animation:spin .8s linear infinite}.g-win.busy>.g-head>.spin,#menu .busy .spin,.g-wait .spin{display:block}
+.g-wait{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:72px;color:#aaa;animation:come .3s .15s both}.g-wait .spin{width:20px;height:20px}.g-gbox{position:relative}.g-gbox .g-wait{position:absolute;inset:0;min-height:0}
+#bar button.busy::before{content:"";position:absolute;right:3px;top:3px;width:9px;height:9px;border:2px solid #ffffff38;border-top-color:#f2a33a;border-radius:50%;animation:spin .8s linear infinite}
+#load{position:fixed;left:0;right:0;top:0;z-index:8;pointer-events:none;opacity:0;transition:opacity .2s}#load.on{opacity:1}#load i{position:absolute;left:0;top:0;width:30%;height:2px;background:#f2a33a;animation:slide 1.3s ease-in-out infinite}#load:not(.on) i{animation:none}
+#load span{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);padding:7px 12px;border-radius:9px;background:#15171bdd;white-space:nowrap;font-variant-numeric:tabular-nums;opacity:0;transition:opacity .2s}#load.long span{opacity:1}
+@media(prefers-reduced-motion:reduce){.spin,#bar button.busy::before{animation-duration:3s}#load i{animation:none;width:100%}}
+/* the panel about whatever the mouse points at */
+#tip{right:14px;top:62px;width:340px;max-height:calc(100vh - 76px);z-index:9999;pointer-events:none}#tip.left{right:auto;left:14px}#tip[hidden]{display:none}#tip .g-body{overflow:hidden}#tip .g-shallow{flex:none}#tip .g-head{cursor:default}#tip .g-head b{white-space:normal}#tip .g-h2{margin:6px 0 0}
+.g-good{margin:2px 0}.g-good b{min-width:34px;text-align:right}.g-say{display:block;margin-bottom:6px;color:#ddd;white-space:pre-line}

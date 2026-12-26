@@ -17,6 +17,8 @@
 | Players, trains, vehicles | about 4 times a second |
 | Enemies, robots, signals | up to 3 times a second, only for the area a browser shows, only where the force has vision |
 | Alt mode | every 8 seconds or so, only the part somebody looks at with alt mode on |
+| What mods draw | every 0.8 seconds, only while somebody is zoomed in. Read from the game's own list of script drawings, so it works for any mod. Pictures over 640 pixels, such as whole planets, are left out |
+| Panel on the right | fixed facts come from `about.json`, made by setup; the game is only asked once the mouse rests on a building |
 | Changed chunks | once a second, in pieces of 8 × 8 tiles while people play |
 | Tags and station names | every 2 seconds |
 | Numbers | every 3 seconds |

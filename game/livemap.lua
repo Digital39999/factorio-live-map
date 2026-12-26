@@ -93,7 +93,7 @@ on({"on_achievement_gained"}, function(ev) note("achievement", named(ev), type(e
 -- The settings window, opened in the game with /livemap by an admin: what visitors of the map may see
 local PARTS = {{"players", "Players"}, {"chat", "Chat (anyone who can open the map reads it)"}, {"log", "Events: losses, research, people joining"}, {"alerts", "Alerts"}, {"enemies", "Enemies"}, {"robots", "Robots"}, {"trains", "Trains and schedules"},
   {"platforms", "Space platforms"}, {"tags", "Map tags and station names"}, {"alt", "Alt mode"}, {"circuit", "Circuit wires and signals"}, {"entity", "Clicking a building for its status and contents"}, {"networks", "Robot network contents"},
-  {"production", "Production and kill statistics"}, {"power", "Electric network"}, {"research", "Technologies"}, {"pollution", "Pollution"}, {"cover", "Turret and robot coverage"}, {"search", "Search"}, {"stats", "Numbers in the corners"}}
+  {"production", "Production and kill statistics"}, {"power", "Electric network"}, {"research", "Technologies"}, {"pollution", "Pollution"}, {"cover", "Turret and robot coverage"}, {"search", "Search"}, {"drawn", "What mods draw, like the lights of disco labs"}, {"stats", "Numbers in the corners"}}
 local function allowed(k) local v = (store().set or {})[k]; if v == nil then return k ~= "chat" end; return v end
 local function settings(p)
   local g = p.gui.screen; if g.livemap_config then g.livemap_config.destroy(); p.opened = nil; return end
@@ -115,7 +115,34 @@ local function shut(ev) if ev.element and ev.element.valid and (ev.element.name 
 on({"on_gui_click"}, function(ev) if ev.element and ev.element.valid and ev.element.name == "livemap_close" then shut(ev) end end)
 on({"on_gui_closed"}, shut)
 
-local function reply(v) rcon.print(helpers.table_to_json(v)) end
+-- Packs an answer as JSON. The game's own helpers.table_to_json gives the same but takes many times longer,
+-- it was most of what the map cost the game.
+local ESC = {['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t"}
+local function esc(c) return ESC[c] or string.format("\\u%04x", c:byte()) end
+local function pack(v)
+  local out, n, fmt, floor, huge = {}, 0, string.format, math.floor, math.huge
+  local function put(v)
+    local t = type(v); n = n + 1
+    if t == "number" then out[n] = v ~= v and "null" or (v == huge or v == -huge) and "1e308" or v == floor(v) and v < 1e15 and v > -1e15 and fmt("%d", v) or fmt("%.14g", v)
+    elseif t == "string" then out[n] = '"' .. v:gsub('[%c"\\]', esc) .. '"'
+    elseif t == "table" then
+      local size, len = 0, #v; for _ in pairs(v) do size = size + 1 end
+      if size == 0 then out[n] = "{}"
+      elseif size == len then
+        local plain = true; for i = 1, len do local w = v[i]; if type(w) ~= "number" or w ~= w or w >= 1e14 or w <= -1e14 then plain = false; break end end
+        if plain then out[n] = "[" .. table.concat(v, ",") .. "]"; return end
+        out[n] = "["; for i = 1, len do if i > 1 then n = n + 1; out[n] = "," end; put(v[i]) end
+        n = n + 1; out[n] = "]"
+      else
+        out[n] = "{"; local first = true
+        for k, w in pairs(v) do n = n + 1; out[n] = (first and '"' or ',"') .. tostring(k):gsub('[%c"\\]', esc) .. '":'; first = false; put(w) end
+        n = n + 1; out[n] = "}"
+      end
+    elseif t == "boolean" then out[n] = v and "true" or "false" else out[n] = "null" end
+  end
+  put(v); return table.concat(out)
+end
+local function reply(v) rcon.print(pack(v)) end
 local function try(f, ...) local ok, v = pcall(f, ...); if ok then return v end end
 local function r2(v) return math.floor(v * 100 + 0.5) / 100 end
 
@@ -328,6 +355,46 @@ function M.add_commands()
       end
     end end
     reply(out)
+  end)
+  -- What mods draw with their scripts, whichever mod it is: animations, pictures and words.
+  -- Most of it never changes, so that is remembered for a while and only visibility and colour are read each time.
+  -- (What is remembered is only used for the answer, never for the game itself.)
+  local known, names, count = {}, {}, 0
+  local RIDES = {character = true, car = true, ["spider-vehicle"] = true, locomotive = true, ["cargo-wagon"] = true, ["fluid-wagon"] = true, ["artillery-wagon"] = true, unit = true}
+  local function place(k, id)
+    local t = k.t; local e = t.entity; local p, d = e and e.valid and e.position or t.position, t.offset or {}
+    if not p then k.x = nil; return end
+    k.x, k.y, k.at = r2(p.x + (d.x or d[1] or 0)), r2(p.y + (d.y or d[2] or 0)), {math.floor(p.x / 32), math.floor(p.y / 32)}
+    k.head = k.n and "[" .. id .. "," .. k.n .. "," .. k.x .. "," .. k.y .. "," or nil
+  end
+  local function learn(o, id)
+    local ty = o.type; local k = {till = game.tick + 1200 + id % 600}
+    if (ty == "animation" or ty == "sprite" or ty == "text") and o.render_mode ~= "chart" and not (o.players and #o.players > 0) then
+      k.s, k.t, k.alt = o.surface.index, o.target, o.only_in_alt_mode and 1 or 0
+      if ty ~= "text" then
+        local n = ty == "sprite" and o.sprite or o.animation; if not names[n] then names[#names + 1] = n; names[n] = #names - 1 end; k.n = names[n]
+        local moving = ty == "animation"; k.tail = table.concat({"", r2(o.x_scale), k.alt, moving and r2(o.animation_offset) or 0, moving and r2(o.animation_speed) or 0}, ",") .. "]"
+      end
+      local e = k.t.entity; k.moves = not e or not e.valid or RIDES[e.type] or false; place(k, id)
+    end
+    return k
+  end
+  command("lm_drawn", function(q)
+    local s, f, d, words, now, floor = tonumber(q), game.forces.player, {}, {}, game.tick, math.floor
+    count = count + 1; if count > 2000 then known, names, count = {}, {}, 0 end
+    if game.surfaces[s] then for _, o in pairs(rendering.get_all_objects()) do
+      if o.visible and #d < 1200 then
+        local id = o.id; local k = known[id]
+        if not k or k.till < now or k.till > now + 1800 then k = learn(o, id); known[id] = k elseif k.moves and k.s == s then k.t = o.target; place(k, id) end
+        if k.s == s and k.x and f.is_chunk_charted(s, k.at) then
+          if k.head then
+            local c = o.color; d[#d + 1] = k.head .. floor(c.r * 255 + .5) .. "," .. floor(c.g * 255 + .5) .. "," .. floor(c.b * 255 + .5) .. "," .. floor(c.a * 255 + .5) .. k.tail
+          elseif #words < 200 then local w = o.text; if type(w) == "string" then words[#words + 1] = {k.x, k.y, w, k.alt} end end
+        end
+      end
+    end end
+    local list = {}; for i = 1, #names do list[i] = names[i] end
+    rcon.print('{"n":' .. pack(list) .. ',"d":[' .. table.concat(d, ",") .. '],"t":' .. pack(words) .. "}")
   end)
   command("lm_stats", function()
     local f, e, out = game.forces.player, game.forces.enemy, {surfaces = {}}
@@ -743,7 +810,7 @@ function M.add_commands()
     local out = {tostring(#game.connected_players)}
     for i, x, y in q:gmatch("(%d+) (-?%d+) (-?%d+)") do
       local sf = game.surfaces[tonumber(i)]
-      out[#out + 1] = sf and helpers.table_to_json(chunk(sf, tonumber(x), tonumber(y))) or ""
+      out[#out + 1] = sf and pack(chunk(sf, tonumber(x), tonumber(y))) or ""
     end
     rcon.print(table.concat(out, "\n"))
   end)

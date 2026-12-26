@@ -1,6 +1,6 @@
 """Takes the game's own window skin, fonts, icons and wording, so the windows on the map look like the ones in the game.
 Usage: python tools/build_gui.py --game S:/Factorio --mods path/to/mods --dump path/to/script-output      (setup.py does this)"""
-import argparse, base64, glob, io, json, os, shutil, sys
+import argparse, base64, glob, io, json, os, re, shutil, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_sprites as B
 from build_sprites import Atlas, color, icon, load, num, setup
@@ -33,6 +33,92 @@ def words(game):
             l = l.rstrip('\n')
             if l.startswith('['): sec = l[1:].split(']')[0]
             elif '=' in l and sec in WORDS: k, _, v = l.partition('='); out.setdefault(sec, {})[k] = v
+    return out
+
+def watts(v):      # "150kW" -> 150000
+    m = re.match(r'([\d.]+)\s*([kKMGTPEZY]?)', str(v or '')); return float(m[1]) * 1000 ** ' kMGTPEZY'.index(m[2].replace('K', 'k') or ' ') if m else 0
+def unit(v, u):
+    i = 0
+    while v >= 999.5 and i < 8: v /= 1000; i += 1
+    return f'{v:.4g} {" kMGTPEZY"[i].strip()}{u}'
+def about(d, dump):
+    """What the panel on the right says about every building, item, recipe and fluid. All of it is fixed, so the game is never asked."""
+    def told(f):
+        q = f'{dump}/{f}-locale.json'; v = json.load(open(q, encoding='utf8')).get('descriptions', {}) if os.path.exists(q) else {}
+        return {n: t for n, t in v.items() if t and not t.startswith('Unknown key') and 'KEY-CODE' not in t}
+    lst = lambda v: v if isinstance(v, list) else []
+    n4 = lambda v: f'{v:.4g}' if v < 10000 else f'{round(v):,}'
+    out, desc = {'i': {}, 'e': {}, 'r': {}, 'f': {}}, {k: told(f) for k, f in (('i', 'item'), ('e', 'entity'), ('r', 'recipe'), ('f', 'fluid'))}
+    by, makes = {}, {}
+    for t in ('assembling-machine', 'furnace', 'rocket-silo'):
+        for n, p in d.get(t, {}).items():
+            if not p.get('hidden'):
+                for c in lst(p.get('crafting_categories')): by.setdefault(c, []).append(n)
+    for n, p in d['recipe'].items():
+        if p.get('parameter') or p.get('hidden') and not n.endswith('-recycling'): continue
+        side = lambda k: [[q['name'], q.get('amount') if q.get('amount') is not None else [q.get('amount_min', 0), q.get('amount_max', 0)], 'f' if q.get('type') == 'fluid' else 'i', num(q.get('probability'), 1)] for q in lst(p.get(k)) if isinstance(q, dict)]
+        r = out['r'][n] = {'in': side('ingredients'), 'out': side('results'), 't': num(p.get('energy_required'), .5), 'by': list(dict.fromkeys(m for c in lst(p.get('categories')) or [p.get('category', 'crafting')] for m in by.get(c, [])))[:8]}
+        if not n.endswith('-recycling'):
+            for q in r['out']: makes.setdefault((q[2], q[0]), []).append(n)
+    best = lambda k, n: n if n in makes.get((k, n), []) else next(iter(makes.get((k, n), [])), None)
+    for t, ps in d.items():
+        for n, p in ps.items():
+            if not isinstance(p, dict): continue
+            if 'stack_size' in p:
+                o = {'rows': [['Stack size', n4(p['stack_size'])]]}; add = lambda a, b: o['rows'].append([a, b])
+                if p.get('fuel_value'): add('Fuel value', unit(watts(p['fuel_value']), 'J'))
+                if p.get('spoil_ticks'): add('Spoils after', f"{round(p['spoil_ticks'] / 3600)} min" if p['spoil_ticks'] >= 3600 else f"{round(p['spoil_ticks'] / 60)} s")
+                if isinstance(p.get('spoil_result'), str): o['spoil'] = p['spoil_result']
+                for k, v in (p.get('effect') or {}).items():
+                    if isinstance(v, (int, float)) and v: add({'consumption': 'Energy consumption'}.get(k, k.capitalize()), f'{v * 100:+.3g}%')
+                if p.get('place_result'): o['e'] = p['place_result']
+                if best('i', n): o['r'] = best('i', n)
+                if len(makes.get(('i', n), [])) > 1: o['more'] = [q for q in makes[('i', n)] if q != o['r']][:10]
+                if desc['i'].get(n): o['d'] = desc['i'][n]
+                out['i'][n] = o
+            elif 'collision_box' in p or 'selection_box' in p:
+                if t in ('tree', 'corpse', 'optimized-decorative', 'explosion', 'projectile', 'smoke-with-trigger'): continue
+                R = []; add = lambda a, b: R.append([a, b]); has = lambda k: isinstance(p.get(k), (int, float)) and p[k]
+                if has('max_health') and t != 'resource': add('Health', n4(p['max_health']))
+                es = p.get('energy_source') or {}
+                if has('crafting_speed'): add('Crafting speed', n4(p['crafting_speed']))
+                if has('mining_speed'): add('Mining speed', n4(p['mining_speed']))
+                if has('researching_speed'): add('Research speed', n4(p['researching_speed']))
+                if t in ('transport-belt', 'underground-belt', 'splitter', 'loader', 'loader-1x1', 'linked-belt') and has('speed'): add('Belt speed', f"{p['speed'] * 480:.4g} items/s")
+                if t == 'underground-belt' and has('max_distance'): add('Maximum length', n4(p['max_distance']))
+                if t == 'inserter' and has('rotation_speed'): add('Rotation speed', f"{p['rotation_speed'] * 21600:.4g}°/s")
+                for k, a in (('energy_usage', 'Energy consumption'), ('energy_usage_per_tick', 'Energy consumption'), ('energy_consumption', 'Energy consumption'), ('production', 'Maximum energy output'), ('max_power_output', 'Maximum energy output')):
+                    if p.get(k) and watts(p[k]): add(a, unit(watts(p[k]) * (60 if k == 'energy_usage_per_tick' and str(p[k]).endswith('J') else 1), 'W')); 
+                if t == 'generator' and not p.get('max_power_output') and has('fluid_usage_per_tick'): add('Maximum energy output', unit(p['fluid_usage_per_tick'] * 60 * 200 * (num(p.get('maximum_temperature'), 165) - 15) * num(p.get('effectivity'), 1), 'W'))
+                if es.get('drain'): add('Drain', unit(watts(es['drain']), 'W'))
+                if t == 'accumulator': add('Energy capacity', unit(watts(es.get('buffer_capacity')), 'J')); add('Energy input and output', unit(watts(es.get('output_flow_limit')), 'W'))
+                for k, v in (es.get('emissions_per_minute') or {}).items() if isinstance(es.get('emissions_per_minute'), dict) else ():
+                    if v: add(k.capitalize(), f'{v:.4g}/min')
+                if has('module_slots'): add('Module slots', n4(p['module_slots']))
+                if has('distribution_effectivity'): add('Distribution efficiency', f"{p['distribution_effectivity'] * 100:.4g}%")
+                if has('inventory_size'): add('Storage size', n4(p['inventory_size']))
+                fb = p.get('fluid_box') or {}
+                if num(fb.get('volume')): add('Fluid capacity', n4(fb['volume']))
+                if has('pumping_speed'): add('Pumping speed', f"{p['pumping_speed'] * 60:.5g}/s")
+                if has('supply_area_distance'): add('Supply area', f"{p['supply_area_distance'] * 2:.4g}×{p['supply_area_distance'] * 2:.4g}")
+                if has('maximum_wire_distance'): add('Wire reach', n4(p['maximum_wire_distance']))
+                if t == 'roboport': add('Logistic area', f"{num(p.get('logistics_radius')) * 2:.4g}×{num(p.get('logistics_radius')) * 2:.4g}"); add('Construction area', f"{num(p.get('construction_radius')) * 2:.4g}×{num(p.get('construction_radius')) * 2:.4g}")
+                a = p.get('attack_parameters') or (d['gun'].get(p.get('gun')) or {}).get('attack_parameters') or {}
+                if num(a.get('range')): add('Range', n4(a['range'])); a.get('cooldown') and add('Shooting speed', f"{60 / a['cooldown']:.3g}/s")
+                if t in ('locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon', 'car') and has('weight'): add('Weight', n4(p['weight']))
+                if t in ('locomotive', 'cargo-wagon', 'fluid-wagon', 'artillery-wagon') and has('max_speed'): add('Maximum speed', f"{p['max_speed'] * 216:.4g} km/h")
+                if t == 'radar': add('Long-range scanning', f"{num(p.get('max_distance_of_sector_revealed')) * 2 + 1:.0f}×{num(p.get('max_distance_of_sector_revealed')) * 2 + 1:.0f} chunks")
+                o = {'rows': R}
+                if t == 'lab': o['takes'] = lst(p.get('inputs'))
+                if desc['e'].get(n): o['d'] = desc['e'][n]
+                if R or 'd' in o: out['e'].setdefault(n, o)
+    for n, p in d['fluid'].items():
+        o = out['f'][n] = {'rows': [['Default temperature', f"{num(p.get('default_temperature')):.4g} °C"]]}
+        if p.get('fuel_value'): o['rows'].append(['Fuel value', unit(watts(p['fuel_value']), 'J')])
+        if best('f', n): o['r'] = best('f', n)
+        if desc['f'].get(n): o['d'] = desc['f'][n]
+    for n, t in desc['r'].items():
+        if n in out['r']: out['r'][n]['d'] = t
     return out
 
 def main():
@@ -118,5 +204,7 @@ def main():
           'pollution': {'min': ps['min_to_show_per_chunk'], 'max': ps['expected_max_per_chunk'], 'colors': {n: c(p['chart_color']) for n, p in pol.items()}, 'on': {n: p.get('pollutant_type', 'pollution') for n, p in d.get('planet', {}).items()}},
           'lines': [color(v) for v in graph['line_colors']], 'turret': color(d['utility-constants']['default']['chart']['turret_range_color']),
           'logistic': list(load('__core__/graphics/visualization-logistic-radius.png').getpixel((5, 5))[:3]), 'construction': list(load('__core__/graphics/visualization-construction-radius.png').getpixel((5, 5))[:3])}
+    g['supply'] = {n: num(p.get('supply_area_distance')) for n, p in d['electric-pole'].items()}
+    json.dump(about(d, o.dump), open(o.out + '/about.json', 'w', encoding='utf8'), separators=(',', ':'), ensure_ascii=False)
     json.dump(g, open(o.out + '/gui.json', 'w', encoding='utf8'), separators=(',', ':')); print(f'{len(tech)} technologies, {len(icons)} more icons, the window skin and fonts')
 if __name__ == '__main__': main()

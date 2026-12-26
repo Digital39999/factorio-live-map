@@ -31,10 +31,10 @@ MAX_VIEWERS = 200
 REG = 16   # chunks per overview picture side
 # Windows and overlays: how many numbers each one takes, and how often it is read while somebody has it open
 WINDOWS = {'power': (4, 1.5), 'graph': (4, 5), 'research': (0, 2), 'techs': (0, 25), 'trains': (0, 2), 'train': (1, 1), 'platforms': (0, 2), 'pollution': (1, 20), 'marks': (1, 2),
-           'entity': (3, 1), 'nets': (1, 5), 'net': (2, 3), 'prod': (3, 3), 'pgraph': (3, 6), 'alerts': (0, 3), 'log': (0, 1)}
+           'entity': (3, 1), 'nets': (1, 5), 'net': (2, 3), 'prod': (3, 3), 'pgraph': (3, 6), 'alerts': (0, 3), 'log': (0, 1), 'drawn': (1, .8), 'grid': (1, 3)}
 # which of the game's settings (/livemap) switches each of them off
 NEEDS = {'power': 'power', 'graph': 'power', 'research': 'research', 'techs': 'research', 'trains': 'trains', 'train': 'trains', 'platforms': 'platforms', 'pollution': 'pollution', 'marks': 'cover',
-         'entity': 'entity', 'nets': 'networks', 'net': 'networks', 'prod': 'production', 'pgraph': 'production', 'alerts': 'alerts', 'log': 'log'}
+         'entity': 'entity', 'nets': 'networks', 'net': 'networks', 'prod': 'production', 'pgraph': 'production', 'alerts': 'alerts', 'log': 'log', 'drawn': 'drawn', 'grid': 'power'}
 TURRETS = {'ammo-turret', 'electric-turret', 'fluid-turret', 'artillery-turret'}
 def windows(v):
     out = []
@@ -175,7 +175,7 @@ class World:
             cells = {(key[0], int(e[1] // 16), int(e[2] // 16)) for e in d['e'] or [] if s.sp['types'].get(n[e[0]]) in kinds}
             known.difference_update({(key[0], key[1] * 2 + a, key[2] * 2 + b) for a in (0, 1) for b in (0, 1)} - cells); known |= cells
         kinds = [(s.sp['types'].get(n[e[0]]), e) for e in d['e'] or [] if not e[5]]
-        s.marks[key] = ([[n[e[0]], e[1], e[2], e[3]] for t, e in kinds if t in TURRETS or t == 'roboport'], [(e[1], e[2]) for t, e in kinds if t == 'electric-pole'])
+        s.marks[key] = ([[n[e[0]], e[1], e[2], e[3]] for t, e in kinds if t in TURRETS or t == 'roboport'], [(e[1], e[2], n[e[0]]) for t, e in kinds if t == 'electric-pole'])
         found = {}
         for e in d['e'] or []:
             if s.sp['types'].get(n[e[0]]) not in PLAIN and n[e[0]] in s.sp['ents']: q = found.setdefault(n[e[0]], [e[1], e[2], 0]); q[2] += 1
@@ -272,14 +272,19 @@ class World:
         """Alt mode, wires, pipes and screens: only the squares somebody is looking at from close by, the longest waiting ones first."""
         each, cmd, last = .5, 'lm_' + kind, {}
         while True:
-            now, want = time.time(), {}
+            now, want, fresh = time.time(), {}, set()
             for ws, c in s.clients.items() if not part or s.ok(part) else ():
                 if flag not in c.get('f', '') or not c.get('v'): continue
                 x0, y0, x1, y1 = c['v']
                 for y in range(y0 * 2, min(y1, y0 + 20) * 2 + 2):
                     for x in range(x0 * 2, min(x1, x0 + 20) * 2 + 2):
                         k = (c['s'], x, y)
-                        if k in known and (now - last.get(k, 0) > gap or (k, ws, kind) not in s.told): want.setdefault(k, []).append(ws)
+                        if k not in known: continue
+                        new = (k, ws, kind) not in s.told
+                        if new: fresh.add(ws)
+                        if new or now - last.get(k, 0) > gap: want.setdefault(k, []).append(ws)
+            for ws, c in list(s.clients.items()):      # the page shows a loading sign until everything in view has come once
+                if (ws in fresh) != (kind in c['busy']): (c['busy'].add if ws in fresh else c['busy'].discard)(kind); await s.push(ws, '{"type":"busy","k":"%s","v":%s}' % (kind, 'true' if ws in fresh else 'false'))
             if not want or not s.online: await asyncio.sleep(.1); continue
             due = lambda k: last.get(k, 0)
             first = min(want, key=due); near = (k for k in want if k[0] == first[0])
@@ -326,6 +331,7 @@ class World:
     async def look(s, k):
         """What one window shows, as text."""
         kind, *a = k
+        if kind == 'grid': return json.dumps([[n, x, y] for q, v in s.marks.items() if q[0] == a[0] for x, y, n in v[1]], separators=(',', ':'))
         if kind == 'marks': return json.dumps([m for q, v in s.marks.items() if q[0] == a[0] for m in v[0]], separators=(',', ':'))
         if kind == 'pollution':
             blocks, out = {(x // 12, y // 8) for f, x, y in s.chunks if f == a[0]}, []
@@ -348,7 +354,7 @@ class World:
         if kind in ('power', 'graph'):
             poles = [p for q, v in s.marks.items() if q[0] == a[0] for p in v[1]]
             if not poles: return '{"gone":true}'
-            x, y = min(poles, key=lambda p: (p[0] - a[1]) ** 2 + (p[1] - a[2]) ** 2)
+            x, y, _ = min(poles, key=lambda p: (p[0] - a[1]) ** 2 + (p[1] - a[2]) ** 2)
             if kind == 'power': return await s.ask(f'lm_power {a[0]} {x} {y} {a[3]}')
             now = s.shown.get(('power', *a)); out = [{}, {}, {}]
             if not now or a[3] == 9: return ''
@@ -500,7 +506,7 @@ async def ws(rq):
     if len(w.clients) >= MAX_VIEWERS: raise web.HTTPServiceUnavailable(text='Too many viewers')
     await s.prepare(rq)
     await s.send_json({'type': 'extras', 'v': EXTRAS, 'may': w.may}); await s.send_json({'type': 'surfaces', 'surfaces': w.surfaces}); await s.send_json({'type': 'online', 'v': w.online})
-    w.clients[s] = {'s': 1, 'x': 0, 'y': 0}; w.fresh = True
+    w.clients[s] = {'s': 1, 'x': 0, 'y': 0, 'busy': set()}; w.fresh = True
     try:
         async for m in s:
             if m.type != WSMsgType.TEXT: continue
@@ -510,7 +516,7 @@ async def ws(rq):
             except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError): break
             if s not in w.clients: break
             if c['s'] != w.clients[s]['s'] or d.get('list'): w.told = {t for t in w.told if t[1] is not s}
-            c['got'] = w.clients[s].get('got', set()) & set(c['w']); w.clients[s] = c
+            c['got'] = w.clients[s].get('got', set()) & set(c['w']); c['busy'] = w.clients[s]['busy']; w.clients[s] = c
             if d.get('list'): await s.send_json({'type': 'index', 's': int(d['s']), 'c': [[k[1], k[2], c[3]] for k, c in w.chunks.items() if k[0] == int(d['s'])]})
     finally: w.clients.pop(s, None); w.told = {t for t in w.told if t[1] is not s}
     return s

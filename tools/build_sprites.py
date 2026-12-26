@@ -1,6 +1,6 @@
 """Builds the sprite cache from YOUR installed game and mods. The output stays in cache/ (git-ignored, never share it).
 Usage: python tools/build_sprites.py --game S:/Factorio --mods path/to/mods --dump path/to/data-raw-dump.json"""
-import argparse, functools, glob, io, json, math, os, sys, time, zipfile
+import argparse, functools, glob, io, json, math, os, re, sys, time, zipfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from PIL import Image, ImageChops
 PPT, PAGE, PAD = 64, 2048, 8
@@ -362,6 +362,27 @@ def altspec(p):      # where the game puts this building's alt mode icons: m mai
     if isinstance(l, list): a['i'] = {str(g['inventory_index']): [num(g.get('scale'), .5), num(g.get('separation_multiplier'), 1.1), *(xy(g['shift']) if 'shift' in g else (0, .7)), num(g.get('max_icons_per_row')), num(g.get('multi_row_initial_height_modifier'), -.1)] for g in l if isinstance(g, dict) and 'inventory_index' in g}
     return a if a.keys() - {'w'} or p.get('type') in ('assembling-machine', 'furnace', 'lab', 'beacon') else None
 
+def drawn(d, at):      # pictures that mods draw with their scripts while the game runs, like the lights of disco labs
+    live, out = set(), {}
+    for m, z in MODS.items():
+        z, _ = modzip(z)
+        if any(n.endswith('.lua') and b'rendering.draw_' in z.read(n) for n in z.namelist()): live.add(m)
+    for t in ('animation', 'sprite'):
+        for n, p in d.get(t, {}).items():
+            fs = re.findall(r'"filename": "__(.+?)__/', json.dumps(p))
+            if not fs or not live & set(fs): continue
+            glow = [q for q in p.get('layers') or [p] if q.get('blend_mode') in ('additive', 'additive-soft')]
+            plain = lambda q: {k: v for k, v in q.items() if k not in ('blend_mode', 'draw_as_glow', 'draw_as_light')}
+            q = {**plain(p), **({'layers': [plain(l) for l in p['layers']]} if 'layers' in p else {})}; first = (p.get('layers') or [p])[0]; frames = min(64, int(num(first.get('frame_count'), 1)) * int(num(first.get('direction_count'), 1)))
+            ls = layers(q, frame=0)
+            if not ls or max(max(l['w'], l['h']) * l['k'] for l in ls) > 640: continue      # whole planets behind a platform are too big for the map
+            v = {}
+            for i in range(frames):
+                b = compose(layers(q, frame=i))
+                if b: v[i] = [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(k, 3) for k in b[:4]]]
+            if v: out[n] = {'v': v, 'n': frames, 'sp': num(first.get('animation_speed'), 1), **({'add': 1} if glow else {})}
+    return out
+
 def items(d, out):      # items, plus "r:" recipes and "f:" fluids for alt mode
     at, got = Atlas(out, 'i'), {}
     for t, ps in d.items():
@@ -421,12 +442,12 @@ def main():
             if t == 'agricultural-tower' and find(q, 'crane.origin'): e['co'] = find(q, 'crane.origin')
             for k, parts in out.items():
                 e['v'][k] = parts if isinstance(parts, str) else {a: [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(q, 3) for q in b[:4]]] for a, b in parts.items()}
-        at.flush()
-    setup(o.game, o.mods); its = items(d, o.out)
+        setup(o.game, o.mods); extra = drawn(d, at); at.flush()
+    its = items(d, o.out)
     for f in SAVES: f.result()
     alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
     fl = {n: [[round(v / 255, 3) for v in color(p.get(k)) or [128, 128, 128]] for k in ('base_color', 'flow_color')] for n, p in d['fluid'].items()}
     sel = lambda p: [round(num(q), 2) for c in (p.get('selection_box') or p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)]
-    json.dump({'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('tree', 'cliff', 'optimized-decorative', 'simple-entity') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
+    json.dump({'drawn': extra, 'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('tree', 'cliff', 'optimized-decorative', 'simple-entity') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
     print(f'{len(ents)} things, {len(tiles)} ground types, {time.time() - t0:.0f} s')
 if __name__ == '__main__': main()
