@@ -50,15 +50,16 @@ export async function start(M) {
       w.el.style.width = small ? innerWidth / z + 'px' : width + 'px'; w.el.style.maxHeight = (small ? innerHeight * .8 : innerHeight - 12) / z + 'px'
       const W = small ? innerWidth : width * z, H = Math.min(innerHeight - 12, w.el.offsetHeight * z || height * z); w.x = small ? 0 : side ? 14 : (innerWidth - W) / 2; w.y = small ? innerHeight - Math.min(H, innerHeight * .8) : side ? Math.max(8, Math.min(60, innerHeight - H - 8)) : Math.max(6, (innerHeight - H) / 2); w.put()
     }
+    w.settle = () => { if (!w.moved && (w.el.classList.contains('small') || w.y + w.el.offsetHeight * w.z > innerHeight - 4)) w.fit() }      // it grew when its numbers came in
     w.put = () => { w.el.style.left = w.x / w.z + 'px'; w.el.style.top = w.y / w.z + 'px' }
-    head.onpointerdown = e => { if (e.target.closest('button')) return; head.setPointerCapture(e.pointerId); const ox = e.clientX - w.x, oy = e.clientY - w.y; head.onpointermove = q => { w.x = Math.max(60 - w.el.offsetWidth * w.z, Math.min(innerWidth - 60, q.clientX - ox)); w.y = Math.max(0, Math.min(innerHeight - 30, q.clientY - oy)); w.put() } }
+    head.onpointerdown = e => { if (e.target.closest('button')) return; head.setPointerCapture(e.pointerId); const ox = e.clientX - w.x, oy = e.clientY - w.y; head.onpointermove = q => { w.moved = true; w.x = Math.max(60 - w.el.offsetWidth * w.z, Math.min(innerWidth - 60, q.clientX - ox)); w.y = Math.max(0, Math.min(innerHeight - 30, q.clientY - oy)); w.put() } }
     head.onpointerup = head.onpointercancel = () => { head.onpointermove = null }
     open.set(id, w); w.draw(w); w.fit(); marks(); return w
   }
-  function close(id) { const w = open.get(id); if (!w) return; w.el.remove(); open.delete(id); w.gone?.(); marks() }
+  function close(id, _) { const w = open.get(id); if (!w) return; w.el.remove(); open.delete(id); w.gone?.(); marks() }
   addEventListener('resize', () => open.forEach(w => w.fit()))
   addEventListener('keydown', e => { if (e.key === 'Escape' && open.size) close([...open.values()].sort((a, b) => b.el.style.zIndex - a.el.style.zIndex)[0].id) })
-  const wins = k => data.get(JSON.stringify(k)), redraw = k => { for (const w of open.values()) if (w.wants().some(q => q[0] === k)) { const l = [...w.el.querySelectorAll('.g-scroll')].map(e => e.scrollTop); w.draw(w); w.el.querySelectorAll('.g-scroll').forEach((e, i) => { e.scrollTop = l[i] ?? 0 }) } }
+  const wins = k => data.get(JSON.stringify(k)), redraw = k => { for (const w of open.values()) if (w.wants().some(q => q[0] === k)) { const l = [...w.el.querySelectorAll('.g-scroll')].map(e => e.scrollTop); w.draw(w); w.settle(); w.el.querySelectorAll('.g-scroll').forEach((e, i) => { e.scrollTop = l[i] ?? 0 }) } }
 
   // ---- electric network info ----
   const TIMES = ['5s', '1m', '10m', '1h', '10h', '50h', '250h', '1000h', 'All'], SPAN = [5, 60, 600, 3600, 36000, 180000, 900000, 3600000], net = {s: 1, x: 0, y: 0, p: 1}
@@ -82,11 +83,11 @@ export async function start(M) {
     const times = h('div', 'g-times', ...TIMES.map((t, i) => btn('g-btn' + (net.p === i + 1 ? ' on' : ''), () => { net.p = i + 1; w.draw(w) }, t)))
     w.body.replaceChildren(h('div', 'g-three', box('satisfaction', got, need, 'W', level(f.consumption_satisfaction ?? 1)), box('production-label', used, most, 'W', 'rgb(43,227,39)'), box('accumulator-charge', has, full, 'J', 'rgb(43,227,39)')), times, h('div', 'g-three', ...cols))
   }
-  function chart(c, l, g, k) {
+  function chart(c, l, g, k, p = net.p) {
     const w = 556, hh = 200, q = Math.min(2, devicePixelRatio || 1); c.width = w * q; c.height = hh * q; const x = c.getContext('2d'); x.scale(q, q); x.fillStyle = 'rgba(13,13,13,.9)'; x.fillRect(0, 0, w, hh)
     const rows = l.slice(0, G.lines.length).map(r => arr(g?.[r[0]]).map(Number)), m = Math.max(...rows.flat(), 0) * k || 1, L = 44, B = 18, W = w - L - 6, H = hh - B - 8; x.font = '11px Titillium'; x.fillStyle = 'rgb(100,100,100)'; x.strokeStyle = 'rgba(100,100,100,.28)'; x.lineWidth = 1
     x.textAlign = 'right'; x.textBaseline = 'middle'; for (let i = 0; i <= 7; i++) { const y = 8 + H - H * i / 7; x.fillText(i ? si(m * i / 7).replace(' ', '') : '0', L - 5, y); x.beginPath(); x.moveTo(L, Math.round(y) + .5); x.lineTo(L + W, Math.round(y) + .5); x.stroke() }
-    const s = SPAN[net.p - 1] ?? 0, u = s >= 36000 ? 3600 : s >= 600 ? 60 : 1; x.textAlign = 'center'; x.textBaseline = 'top'; for (let i = 0; i <= 14; i++) { const X = Math.round(L + W * i / 14) + .5, v = s / u * (1 - i / 14); if (s) x.fillText(v >= 10 ? Math.round(v) : +v.toFixed(1), X, hh - B + 3); x.beginPath(); x.moveTo(X, 8); x.lineTo(X, 8 + H); x.stroke() }
+    const s = SPAN[p - 1] ?? 0, u = s >= 36000 ? 3600 : s >= 600 ? 60 : 1; x.textAlign = 'center'; x.textBaseline = 'top'; for (let i = 0; i <= 14; i++) { const X = Math.round(L + W * i / 14) + .5, v = s / u * (1 - i / 14); if (s) x.fillText(v >= 10 ? Math.round(v) : +v.toFixed(1), X, hh - B + 3); x.beginPath(); x.moveTo(X, 8); x.lineTo(X, 8 + H); x.stroke() }
     x.lineWidth = 1.2; x.lineJoin = 'round'; for (let j = rows.length - 1; j >= 0; j--) { const r = rows[j]; if (!r.length) continue; x.strokeStyle = rgb(G.lines[j]); x.beginPath(); r.forEach((v, i) => { const X = L + W - W * i / (r.length - 1), Y = 8 + H - H * v * k / m; i ? x.lineTo(X, Y) : x.moveTo(X, Y) }); x.stroke() }
   }
 
@@ -185,7 +186,7 @@ export async function start(M) {
   }
 
   // ---- overlays: pollution, turret coverage, logistic networks ----
-  const LAYERS = ['pollution', 'turret', 'logistic'], on = Object.fromEntries(LAYERS.map(k => [k, localStorage['map-' + k] === '1'])); let ver = 1, path = [], made = null
+  const LAYERS = ['pollution', 'turret', 'logistic'], on = new Proxy({}, {get: (_, k) => M.on(k)}); let ver = 1, path = [], made = null
   function join(boxes) {      // squares into separate rectangles, so nothing is darker where they overlap
     const xs = [...new Set(boxes.flatMap(b => [b[0], b[2]]))].sort((a, b) => a - b), ys = [...new Set(boxes.flatMap(b => [b[1], b[3]]))].sort((a, b) => a - b), out = []; let last = new Map()
     for (let j = 0; j + 1 < ys.length; j++) {
@@ -209,28 +210,139 @@ export async function start(M) {
     const m = arr(wins(['marks', surf]))
     if (on.logistic) for (const [i, c, a] of [[1, G.construction, .13], [0, G.logistic, .16]]) for (const r of join(m.filter(q => G.ports[q[0]]).map(q => { const n = G.ports[q[0]][i]; return [q[1] - n, q[2] - n, q[1] + n, q[2] + n] }).filter(b => b[2] > b[0]))) rects.push([...r, ...f(c), a])
     if (on.turret) lines.push({seg: rings(m.filter(q => G.ranges[q[0]]).map(q => { const [r, n, w] = G.ranges[q[0]]; return {x: q[1], y: q[2], r, m: n, w, a: q[3] / 16 * 2 * Math.PI - Math.PI / 2} })), tone: [...f(G.turret), 1], thick: 1.6})
+    if (hits.length) { for (const q of hits) rects.push([Math.floor(q[0] / 32) * 32, Math.floor(q[1] / 32) * 32, 32, 32, 1, .62, .1, .1]); lines.push({seg: hits.flatMap(q => frame(q[0] - 2.5, q[1] - 2.5, q[0] + 2.5, q[1] + 2.5)), tone: [1, .7, .15, 1], thick: 2}) }
+    if (picked && open.has('entity')) lines.push({seg: frame(...picked.box), tone: [1, .8, .2, 1], thick: 1.6})
     if (path.length && open.has('train')) lines.push({seg: path, tone: [1, 1, 1, .9], thick: 1.8})
     return made = {at: surf, ver, v: `${surf}.${ver}`, rects, lines: lines.filter(l => l.seg.length)}
   }
 
+  const frame = (a, b, c, d) => [a, b, c, b, c, b, c, d, c, d, a, d, a, d, a, b]
+
+  // ---- one building: what it does, what is inside, the signals on its wires ----
+  let picked = null, hits = []; const lamp = {working: 'working', normal: 'working', fully_charged: 'working', charging: 'working', discharging: 'working', no_power: 'notworking', no_fuel: 'notworking', no_ammo: 'notworking', disabled: 'notworking', broken: 'notworking', frozen: 'notworking', no_recipe: 'notworking', networks_disconnected: 'notworking'}
+  function entity(e) {
+    const b = S.sel[e.n] ?? [-.5, -.5, .5, .5], q = S.ents[e.n].t === 'electric-pole' ? 0 : e.q, [l, t, r, m] = [b, [-b[3], b[0], -b[1], b[2]], [-b[2], -b[3], -b[0], -b[1]], [b[1], -b[2], b[3], -b[0]]][q]
+    picked = {...e, s: M.surf(), box: [e.x + l, e.y + t, e.x + r, e.y + m]}; if (!M.can('entity')) return; ver++; close('entity', true)
+    const w = win('entity', name(e.n, 'e', 'i'), 440, 420, drawEntity, () => [['entity', picked.s, picked.x, picked.y]], true); w.gone = () => { ver++ }
+  }
+  const row = (a, ...b) => h('div', 'g-line g-kv', h('span', 'dim', a), h('span', 'g-flex', ...b)), pct = v => (v > 0 ? '+' : '') + Math.round(v * 100) + '%', q3 = v => v >= 1e5 ? si(v) : v.toLocaleString('en')
+  const BAGS = {chest: 'Contents', fuel: 'Fuel', burnt_result: 'Burnt', modules: 'Modules', source: 'Ingredients', input: 'Ingredients', result: 'Products', output: 'Products', ammo: 'Ammunition', trash: 'Trash', robot: 'Robots', material: 'Repair packs', main: 'Contents', dump: 'Leftovers', wagon: 'Cargo', unit: 'Cargo', rocket: 'Cargo'}, bag = k => { k = k.replace(/-/g, '_'); const f = Object.keys(BAGS).find(q => k === q || k.endsWith('_' + q)); return f ? BAGS[f] : cap(k.replace(/_/g, '-')) }
+  function drawEntity(w) {
+    const d = wins(['entity', picked.s, picked.x, picked.y]); if (!d) return w.body.replaceChildren(h('div', 'g-shallow g-pad', '…')); if (d.gone) return w.body.replaceChildren(h('div', 'g-shallow g-pad', 'Nothing stands here any more.'))
+    const st = d.st?.replace(/_/g, '-'), box = h('div', 'g-shallow g-pad g-scroll g-info2'), add = (...e) => box.append(...e.filter(Boolean))
+    add(h('div', 'g-line', pic(find(d.n, 'entity') ?? find(d.n), 48), h('span', 'grow', d.ghost ? 'Not built yet' : h('span', 'g-flex', d.st ? light(lamp[d.st] ?? (/^(no|missing|not|low|recipe|item)/.test(d.st) ? 'notworking' : /^(waiting|full|launching|preparing|out)/.test(d.st) ? 'yellow' : 'yellow')) : '', d.st ? plain(T('entity-status', st)) : ''), h('div', 'dim', [d.q && name(d.q, 'q'), d.by && 'Built by ' + d.by].filter(Boolean).join(' · ')))))
+    if (d.recipe) add(h('div', 'g-line', slot(d.recipe, undefined, 'recipe'), h('span', 'grow', name(d.recipe, 'r', 'i', 'f'), thin(d.done, 'rgb(43,227,39)'))), row('Made so far', q3(d.made ?? 0)), row('Crafting speed', String(d.speed)))
+    if (d.mines) add(row('Mining', pic(find(d.mines, 'entity') ?? find(d.mines), 20), name(d.mines, 'e'), d.left ? ` · ${q3(d.left)} left` : '')); if (d.amount) add(row('Amount', q3(d.amount)))
+    if (d.health !== undefined && d.health < 1) add(row('Health', Math.round(d.health * 100) + '%')); if (d.energy !== undefined) add(h('div', 'g-line g-kv', h('span', 'dim', 'Energy'), thin(d.energy, d.energy < .5 ? 'rgb(218,69,53)' : 'rgb(43,227,39)'), h('span', '', d.stored !== undefined ? si(d.stored, 'J') : Math.round(d.energy * 100) + '%')))
+    if (d.heat !== undefined) add(row('Temperature', Math.round(d.heat) + ' °C')); for (const [k, n] of [['speed_bonus', 'Speed'], ['productivity_bonus', 'Productivity'], ['consumption_bonus', 'Energy use'], ['pollution_bonus', 'Pollution']]) if (d[k]) add(row(n, pct(d[k])))
+    if (d.kills !== undefined) add(row('Kills', q3(d.kills)), row('Damage dealt', q3(d.damage ?? 0)))
+    for (const [n, v, m, t] of arr(d.fluids)) add(h('div', 'g-line', slot(n, undefined, 'fluid'), h('span', 'grow', `${name(n, 'f')} · ${q3(v)}${m ? ' / ' + q3(m) : ''}${t && t !== 15 && t !== 25 ? ` · ${t} °C` : ''}`, thin(m ? v / m : 1, `rgb(${(S.fluids[n]?.[0] ?? [.4, .6, 1]).map(c => 60 + c * 195)})`))))
+    for (const [n, l] of arr(d.inv)) if (arr(l).length) add(h('b', 'g-h2', bag(n)), h('div', 'g-line g-tight', ...arr(l).map(q => slot(q[0], q[1]))))
+    for (const g of arr(d.signals)) { const l = arr(g.l); add(h('b', 'g-h2 ' + (g.c === 1 ? 'red' : 'green'), `${g.c === 1 ? 'Red' : 'Green'} wire${g.out ? ' · output' : d.t.endsWith('combinator') && d.t !== 'constant-combinator' ? ' · input' : ''} · network ${g.id}${g.n > l.length ? ` · ${g.n} signals` : ''}`), l.length ? h('div', 'g-line g-tight', ...l.map(q => slot(q[0], q[1], q[3] === 'virtual' ? 'virtual' : q[3] === 'fluid' ? 'fluid' : undefined))) : h('div', 'dim', 'No signals')) }
+    if (d.net && M.can('networks')) add(btn('g-btn', () => network(d.net), T('gui-logistic', 'network'))); if (d.t === 'electric-pole' && M.can('power')) add(btn('g-btn', () => power(picked.x, picked.y), T('gui-electric-network', 'title')))
+    w.body.replaceChildren(box)
+  }
+
+  // ---- robot networks ----
+  let nid = null
+  function network(i) { nid = i ?? nid; close('nets', true); win('nets', T('gui-logistic', 'logistic-networks'), 900, 640, drawNets, () => nid === null ? [['nets', M.surf()]] : [['nets', M.surf()], ['net', M.surf(), nid]]) }
+  function drawNets(w) {
+    const l = arr(wins(['nets', M.surf()])).sort((a, b) => b.cells - a.cells); if (!l.some(n => n.i === nid)) nid = l[0]?.i ?? nid; const d = nid !== null && wins(['net', M.surf(), nid]), called = n => n.name || `${T('gui-logistic', 'network')} ${n.i}`
+    const list = h('div', 'g-deep g-items g-scroll', ...l.map(n => btn('g-item' + (n.i === nid ? ' on' : ''), () => { nid = n.i; w.draw(w) }, pic(find('roboport'), 28), h('span', 'grow', rich(called(n))), h('em', '', `${n.cells}`)))); if (!l.length) list.append(h('p', 'g-pad dim', T('gui-logistic', 'no-networks-on-surface')))
+    const cols = [h('div', 'g-shallow g-pad', list)], at = l.find(n => n.i === nid)
+    if (d && !d.gone) cols.push(h('div', 'g-shallow g-pad', h('div', 'g-facts', pic(find('logistic-robot'), 28), h('b', '', `${d.l[0]} / ${d.l[1]}`), pic(find('construction-robot'), 28), h('b', '', `${d.c[0]} / ${d.c[1]}`), h('span', 'dim', 'free / all'), pic(find('roboport'), 28), h('b', '', String(d.cells))), h('div', 'g-line dim', `${d.points[0]} provider, ${d.points[1]} storage, ${d.points[2]} requester chests`), h('b', 'g-h2', `${T('gui-logistic', 'items')}${d.kinds > arr(d.items).length ? ` (the ${arr(d.items).length} most stored of ${d.kinds})` : ''}`), slots(arr(d.items), 10), at ? btn('g-btn', () => { M.go(M.surf(), at.x, at.y); M.near(8); close('nets') }, 'Show on map') : ''))
+    w.body.replaceChildren(h('div', 'g-cols nets', ...cols))
+  }
+
+  // ---- production, kills, pollution ----
+  const KINDS = [['gui-production', 'items'], ['gui-production', 'fluids'], ['gui-kills', 'kills'], ['gui-production', 'pollution'], [null, 'Buildings']], pr = {k: 1, p: 3}
+  function production() { win('prod', say('gui-production', 'title', M.title(M.worlds().find(q => q.i === M.surf()) ?? {name: ''})), 1240, 860, drawProd, () => pr.p < 9 ? [['prod', M.surf(), pr.k, pr.p], ['pgraph', M.surf(), pr.k, pr.p]] : [['prod', M.surf(), pr.k, pr.p]]) }
+  function drawProd(w) {
+    const d = wins(['prod', M.surf(), pr.k, pr.p]), gr = wins(['pgraph', M.surf(), pr.k, pr.p]), min = pr.p < 9 && SPAN[pr.p - 1] / 60, kind = pr.k === 2 ? 'fluid' : pr.k === 1 ? undefined : 'entity', heads = pr.k === 3 ? [T('gui-kills', 'kills'), T('gui-kills', 'loses')] : pr.k === 5 ? ['Built', 'Removed'] : [T('gui-production', 'production'), T('gui-production', 'consumption')]
+    const tabs = h('div', 'g-tabs', ...KINDS.map(([a, b], i) => btn('g-tab' + (pr.k === i + 1 ? ' on' : ''), () => { pr.k = i + 1; w.draw(w) }, a ? T(a, b) : b))), times = h('div', 'g-times', ...TIMES.map((t, i) => btn('g-btn' + (pr.p === i + 1 ? ' on' : ''), () => { pr.p = i + 1; w.draw(w) }, t)))
+    const cols = [0, 1].map(i => { const l = arr(d?.lists?.[i]).sort((a, b) => b[1] - a[1]), m = l[0]?.[1] || 1, c = h('canvas', 'g-graph'); chart(c, l, arr(gr)[i], 3600, pr.p)
+      return h('div', 'g-shallow', h('div', 'g-pad', h('b', 'g-h2', heads[i]), pr.p < 9 ? c : ''), h('div', 'g-rows g-scroll', ...l.slice(0, 200).map(([n, v], j) => { const e = h('div', 'g-row', slot(n, undefined, kind ?? undefined), thin(v / m, rgb(G.lines[j % G.lines.length])), h('span', '', si(min ? v / min : v) + (min ? '/m' : ''))); e.title = `${name(n, ...(kind === 'entity' ? ['e', 'i'] : kind ? ['f'] : ['i', 'e']))}: ${Math.round(v).toLocaleString('en')}`; return e }))) })
+    w.body.replaceChildren(tabs, h('div', 'g-shallow g-pad g-stack', times, d ? h('div', 'g-three two', ...cols) : h('div', 'g-pad dim', '…')))
+  }
+
+  // ---- alerts and the event log ----
+  const ALERT = {entity_destroyed: 'destroyedicon', entity_under_attack: 'dangericon', turret_fire: 'dangericon', turret_out_of_ammo: 'ammoicon', train_out_of_fuel: 'fuelicon', not_enough_repair_packs: 'notenoughrepairpacksicon', not_enough_construction_robots: 'notenoughconstructionrobotsicon', no_material_for_construction: 'nobuildingmaterialicon', no_storage: 'nostoragespaceicon', no_platform_storage: 'noplatformstoragespaceicon', no_roboport_storage: 'noroboportstoragespaceicon', fluid_mixing: 'fluidmixingicon', train_no_path: 'nopathicon'}
+  const badge = (k, z) => { const i = h('i', 'g-img'); i.style.cssText = `width:${z}px;height:${z}px;background-image:var(--g-${G.skin[ALERT[k]] ? ALERT[k] : 'warningicon'})`; return i }, called = k => T('alerts-config-gui', 'name-' + k), next = {}
+  function alarms() {
+    const d = M.on('alerts') ? wins(['alerts']) : null, l = arr(d?.list); bell.replaceChildren(...Object.entries(d?.sum ?? {}).map(([k, n]) => { const e = btn('g-alarm', () => { const q = l.filter(a => a[0] === k && typeof a[2] === 'number'); if (!q.length) return; next[k] = ((next[k] ?? -1) + 1) % q.length; const a = q[next[k]]; M.go(a[1], a[2], a[3]); M.near(12) }, badge(k, 24), h('b', '', count(n))); e.title = `${called(k)}: ${n}. Click to go there.`; return e })); bell.style.display = bell.childNodes.length ? '' : 'none'
+  }
+  const pins = h('div', 'g-pins'), pool = []; D.querySelector('#signs').after(pins)
+  function pin() {
+    let n = 0; if (M.on('alerts') && !off) for (const [k, s, x, y] of arr(wins(['alerts'])?.list)) { if (s !== M.surf() || typeof x !== 'number' || n > 60) continue; const X = (x - cam.x) * cam.z + innerWidth / 2, Y = (y - cam.y) * cam.z + innerHeight / 2; if (X < -20 || Y < -20 || X > innerWidth + 20 || Y > innerHeight + 20) continue
+      const e = pool[n] ??= pins.appendChild(badge(k, 28)); n++; if (e.k !== k) { e.k = k; e.style.backgroundImage = `var(--g-${G.skin[ALERT[k]] ? ALERT[k] : 'warningicon'})` } e.hidden = false; e.style.transform = `translate(${X - 14}px,${Y - 14}px)` }
+    for (; n < pool.length; n++) pool[n].hidden = true
+  }
+  const ago = t => { const v = Math.max(0, (M.tick() - t) / 60); return v < 60 ? 'now' : v < 3600 ? Math.floor(v / 60) + 'm' : v < 86400 ? Math.floor(v / 3600) + 'h' : Math.floor(v / 86400) + 'd' }
+  function events() { win('log', 'Events', 520, 560, drawLog, () => [['log']], true) }
+  function drawLog(w) {
+    const says = q => ({chat: [h('b', '', (q.w ?? 'Server') + ': '), rich(q.d)], join: [h('b', '', q.w), ' joined the game'], left: [h('b', '', q.w), ' left the game'], died: [h('b', '', q.w), q.d ? ` was killed by ${name(q.d, 'e')}` : ' died'], research: ['Research finished: ', h('b', '', name(q.d, 't'))], rocket: ['A rocket was launched'], achievement: [h('b', '', q.w), ' earned ', h('b', '', name(q.d, 'a'))], lost: ['Lost ', h('b', '', name(q.w, 'e', 'i')), q.n > 1 ? ` and ${q.n - 1} more nearby` : '']}[q.k] ?? [q.k])
+    const mark = q => ({lost: () => pic(find(q.w, 'entity') ?? find(q.w), 24), research: () => pic(G.techs[q.d]?.i, 24), rocket: () => pic(find('rocket-silo'), 24), died: () => badge('entity_destroyed', 24)}[q.k]?.() ?? h('i', 'g-pic g-gap')), l = arr(wins(['log'])).slice().sort((a, b) => b.i - a.i)
+    w.body.replaceChildren(h('div', 'g-shallow g-pad', h('div', 'g-deep g-scroll g-log', ...l.map(q => { const e = h(q.x === undefined ? 'div' : 'button', 'g-ev', mark(q), h('span', 'grow', ...says(q)), h('em', '', ago(q.t))); if (q.x !== undefined) e.onclick = () => { M.go(q.s, q.x, q.y); M.near(12) }; return e }), l.length ? '' : h('p', 'g-pad dim', 'Nothing has happened since the map was added.'))))
+  }
+
+  // ---- search ----
+  let ask = '', found = null; const words = []; const fold = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  function index() { if (words.length) return; const got = new Set(), add = (n, k, kind) => { const t = name(n, ...k); if (got.has(t + kind)) return; got.add(t + kind); words.push({t, f: fold(t), n, kind}) }
+    for (const n in S.sel) if (find(n, 'entity') || find(n)) add(n, ['e', 'i'], 'thing'); for (const n in S.items) if (!n.includes(':')) add(n, ['i', 'e'], 'thing'); else if (n[0] === 'f') add(n.slice(2), ['f'], 'fluid'); for (const n in G.techs) add(n, ['t'], 'tech') }
+  function search() { found = null; index(); const w = win('find', 'Search', 480, 600, drawFind, () => [], true); w.gone = () => { hits = []; found = null; ver++ }; w.box.focus() }
+  function drawFind(w) {
+    if (!w.box) { w.box = h('input', 'g-input'); w.box.type = 'search'; w.box.placeholder = 'Buildings, items, players, stations, technologies'; w.box.setAttribute('aria-label', 'Search the map'); w.box.value = ask; w.list = h('div', 'g-deep g-items g-scroll'); w.box.oninput = () => { ask = w.box.value; found = null; hits = []; ver++; fillFind(w) }; w.box.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') close('find'); if (e.key === 'Enter') w.list.querySelector('button')?.click() }; w.box.onkeyup = e => e.stopPropagation(); w.body.replaceChildren(h('div', 'g-shallow g-pad', w.box, w.list)) }
+    fillFind(w)
+  }
+  async function where(w, q) {
+    const s = M.surf(), l = await fetch(`/find/${s}/${encodeURIComponent(q.n)}`).then(r => r.ok ? r.json() : null).catch(() => null); if (!open.has('find') || s !== M.surf()) return
+    found = {q, l: l ?? {b: [], m: [], c: []}}; hits = [...found.l.b, ...found.l.m, ...found.l.c].slice(0, 800); ver++; fillFind(w)
+  }
+  function fillFind(w) {
+    const go = (x, y, s = M.surf()) => { M.go(s, x, y); M.near(14); if (innerWidth < 700) close('find') }
+    if (found) {
+      const {q, l} = found, near = a => a.slice().sort((a, b) => Math.hypot(a[0] - cam.x, a[1] - cam.y) - Math.hypot(b[0] - cam.x, b[1] - cam.y)).slice(0, 80), part = (t, a) => a.length ? [h('div', 'g-sub', t, h('em', '', `[${a.reduce((n, q) => n + q[2], 0).toLocaleString('en')}]`)), ...near(a).map(p => btn('g-item', () => go(p[0], p[1]), pic(find(q.n, q.kind === 'fluid' ? 'fluid' : undefined), 28), h('span', 'grow', `${Math.round(p[0])}, ${Math.round(p[1])}`), h('em', '', '×' + p[2])))] : []
+      const all = [...part('Standing here', l.b), ...part('Made here', l.m), ...part('Stored here', l.c)]; w.list.replaceChildren(btn('g-item', () => { found = null; hits = []; ver++; fillFind(w) }, '← ', h('b', '', q.t)), ...(all.length ? all : [h('p', 'g-pad dim', `None found on ${M.title(M.worlds().find(p => p.i === M.surf()) ?? {name: 'this planet'})}. What machines make and chests hold is read little by little, so new ones can take a while to show.`)])); return
+    }
+    const f = fold(ask.trim()), out = []; if (f) {
+      if (M.on('players')) for (const p of M.live().players) if (fold(p.name).includes(f)) out.push(btn('g-item', () => { M.setFollow(p.id); if (innerWidth < 700) close('find') }, pic(find('character', 'entity'), 28), h('span', 'grow', p.name), h('em', '', 'Player')))
+      for (const s of M.worlds()) if (fold(M.title(s)).includes(f)) out.push(btn('g-item', () => M.go(s.i), pic(find(s.planet ?? 'space-platform-hub', 'planet') ?? find('space-platform-hub'), 28), h('span', 'grow', M.title(s)), h('em', '', s.platform ? 'Platform' : 'Planet')))
+      if (M.can('tags')) for (const [s, x, y, t, stop] of M.labels().filter(q => fold(q[3]).includes(f)).slice(0, 25)) out.push(btn('g-item', () => go(x, y, s), pic(find(stop ? 'train-stop' : 'radar'), 28), h('span', 'grow', t), h('em', '', stop ? 'Station' : 'Tag')))
+      for (const q of words.filter(q => q.f.includes(f)).sort((a, b) => a.f.startsWith(f) ? b.f.startsWith(f) ? a.f.length - b.f.length : -1 : b.f.startsWith(f) ? 1 : a.f.length - b.f.length).slice(0, 40)) { if (q.kind === 'tech' && !M.can('research')) continue
+        out.push(btn('g-item', () => { if (q.kind === 'tech') { pick = q.n; close('tech'); research() } else where(w, q) }, pic(q.kind === 'tech' ? G.techs[q.n].i : find(q.n, q.kind === 'fluid' ? 'fluid' : undefined), 28), h('span', 'grow', q.t), h('em', '', {tech: 'Technology', fluid: 'Fluid', thing: S.sel[q.n] ? 'Building' : 'Item'}[q.kind]))) }
+    }
+    w.list.replaceChildren(...(out.length ? out : [h('p', 'g-pad dim', f ? 'Nothing with that name.' : 'Type a name. Everything found is marked on the map.')]))
+  }
+
+  // ---- what to show ----
+  const V = 'gui-map-view-settings', MENU = [['On the map', [['players', T(V, 'show-player-names'), 'players'], ['trains', 'Trains', 'trains'], ['labels', 'Tags and train stop names', 'tags'], ['alerts', T('gui-alert-tooltip', 'title'), 'alerts'], ['enemies', 'Enemies', 'enemies'], ['robots', T(V, 'show-worker-robots'), 'robots'], ['signals', T(V, 'show-rail-signal-states')], ['ghosts', 'Ghosts'], ['copper', 'Copper wires'], ['circuit', 'Circuit wires', 'circuit']]],
+    ['Details up close', [['alt', 'Alt mode', 'alt'], ['fluids', 'Fluid in pipes and tanks'], ['screens', 'Combinator screens'], ['panels', 'Display panel text'], ['aiming', 'Aiming turrets, tower cranes']]], ['Overlays', [['pollution', T('gui-production', 'pollution'), 'pollution'], ['turret', T(V, 'show-turret-range'), 'cover'], ['logistic', T(V, 'show-logistic-network'), 'cover'], ['info', 'Numbers in the corners', 'stats']]]]
+  const read = k => k === 'alt' ? M.alt() : k === 'info' ? M.info() : M.show[k], write = (k, v) => { k === 'alt' ? M.setAlt(v) : k === 'info' ? M.setInfo(v) : M.setShow(k, v); ver++; alarms(); marks() }
+  function layers() { win('layers', 'Show on map', 300, 640, drawLayers, () => [], true) }
+  function drawLayers(w) {
+    w.body.replaceChildren(h('div', 'g-shallow g-pad g-scroll', ...MENU.flatMap(([t, l]) => [h('b', 'g-h2', t), ...l.filter(q => !q[2] || M.can(q[2])).map(([k, n]) => { const c = h('input', 'g-check'); c.type = 'checkbox'; c.checked = read(k); c.onchange = () => write(k, c.checked); return h('label', 'g-opt', c, n) })])))
+  }
+
   // ---- the panel in the corner, like the one next to the game's minimap ----
   const side = h('div', 'g-side extra'), icon = (k, tip, fn) => { const e = btn('g-tool', fn, h('i')); e.firstChild.style.backgroundImage = `var(--g-${k})`; e.firstChild.className = k[0] === 's' ? 'w' : ''; e.title = tip; e.setAttribute('aria-label', tip); return e }
-  const tools = {tech: icon('sidemenutechnologyicon', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('sidemenutrainicon', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('sidemenuspaceplatformsicon', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), power: icon('mapelectric', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))),
-    pollution: icon('mappollution', T('gui-production', 'pollution'), () => flip('pollution')), turret: icon('mapturret', T('gui-map-view-settings', 'show-turret-range'), () => flip('turret')), logistic: icon('maplogistic', T('gui-map-view-settings', 'show-logistic-network'), () => flip('logistic'))}
-  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), flip = k => { on[k] = !on[k]; localStorage['map-' + k] = on[k] ? '1' : '0'; ver++; marks() }
-  function marks() { for (const k in tools) tools[k].setAttribute('aria-pressed', LAYERS.includes(k) ? on[k] : open.has(k)) }
-  const job = btn('g-job', () => toggle('tech', research)); side.append(h('div', 'g-tools', ...Object.values(tools)), job); D.querySelector('#corner').prepend(side); marks()
+  const tools = {tech: icon('sidemenutechnologyicon', T('gui-technology', 'graph-title'), () => toggle('tech', research)), trains: icon('sidemenutrainicon', T('gui-trains', 'title'), () => toggle('trains', trains)), platforms: icon('sidemenuspaceplatformsicon', T('gui-space-platforms', 'title'), () => toggle('platforms', platforms)), production: icon('sidemenuproductionicon', 'Production, kills and pollution', () => toggle('prod', production)), nets: icon('sidemenulogisticnetworksicon', T('gui-logistic', 'logistic-networks'), () => toggle('nets', network)), power: icon('mapelectric', T('gui-electric-network', 'title') + '. Or click any electric pole.', () => toggle('power', () => power(cam.x, cam.y))),
+    pollution: icon('mappollution', T('gui-production', 'pollution'), () => flip('pollution')), turret: icon('mapturret', T('gui-map-view-settings', 'show-turret-range'), () => flip('turret')), logistic: icon('maplogistic', T('gui-map-view-settings', 'show-logistic-network'), () => flip('logistic')), log: icon('sidemenualertsconfigicon', 'Events', () => toggle('log', events)), search: icon('search', 'Search (Ctrl + F)', () => toggle('find', search)), layers: icon('listview', 'Choose what is shown', () => toggle('layers', layers))}
+  const toggle = (id, fn) => open.has(id) ? close(id) : fn(), flip = k => write(k, !read(k)), ID = {production: 'prod', search: 'find'}, PART = {tech: 'research', trains: 'trains', platforms: 'platforms', production: 'production', nets: 'networks', power: 'power', pollution: 'pollution', turret: 'cover', logistic: 'cover', search: 'search'}
+  function marks() { for (const k in tools) tools[k].setAttribute('aria-pressed', LAYERS.includes(k) ? on[k] : open.has(ID[k] ?? k)); const w = open.get('layers'); w?.el.querySelectorAll('.g-opt').forEach((e, i) => { const k = MENU.flatMap(q => q[1]).filter(q => !q[2] || M.can(q[2]))[i]?.[0]; if (k) e.firstChild.checked = read(k) }) }
+  function may() { for (const k in tools) tools[k].style.display = (k === 'log' ? M.can('log') || M.can('chat') : M.can(PART[k])) ? '' : 'none'; for (const [id, k] of [['tech', 'research'], ['trains', 'trains'], ['train', 'trains'], ['platforms', 'platforms'], ['prod', 'production'], ['nets', 'networks'], ['power', 'power'], ['entity', 'entity'], ['find', 'search']]) if (!M.can(k)) close(id); job.style.visibility = M.can('research') ? '' : 'hidden'; ver++; alarms(); const w = open.get('layers'); if (w) w.draw(w) }
+  addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !off && M.can('search')) { e.preventDefault(); open.has('find') ? open.get('find').box.focus() : search() } })
+  const bell = h('div', 'g-bell'), job = btn('g-job', () => toggle('tech', research)); side.append(h('div', 'g-tools', ...Object.values(tools)), job, bell); D.querySelector('#corner').prepend(side); marks(); may()
   function numbers(g) {
     const n = g?.research; job.style.display = n ? '' : 'none'; if (!n) return; const t = Object.keys(G.techs).includes(n) ? n : null
     job.replaceChildren(pic(G.techs[t]?.i, 32), h('span', '', h('b', '', name(n, 't')), h('span', 'g-line', thin(g.progress, 'rgb(0,255,0)'), h('em', '', Math.floor(g.progress * 100) + '%'))))
   }
 
   return {
-    wants() { if (off) return []; const s = M.surf(), l = [...open.values()].flatMap(w => w.wants()); if (on.pollution) l.push(['pollution', s]); if (on.turret || on.logistic) l.push(['marks', s]); return l.slice(0, 8) },
-    got(k, d) { data.set(JSON.stringify(k), d); if (data.size > 40) data.delete(data.keys().next().value); if (k[0] === 'pollution' || k[0] === 'marks') ver++; else redraw(k[0]) },
-    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power,
+    wants() { if (off) return []; const s = M.surf(), l = [...open.values()].flatMap(w => w.wants()); if (M.on('alerts')) l.push(['alerts']); if (on.pollution) l.push(['pollution', s]); if (on.turret || on.logistic) l.push(['marks', s]); return l.slice(0, 12) },
+    got(k, d) { data.set(JSON.stringify(k), d); if (data.size > 40) data.delete(data.keys().next().value); if (k[0] === 'pollution' || k[0] === 'marks') ver++; else if (k[0] === 'alerts') alarms(); else redraw(k[0]) },
+    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power, entity, may, miss() { if (open.has('entity')) close('entity') },
     after() {      // runs right after the map is drawn, so its picture can be used in the windows
-      while (after.length) after.shift()(); const w = open.get('train'); if (!w?.view) return
+      while (after.length) after.shift()(); pin(); const w = open.get('train'); if (!w?.view) return
       const t = M.live().trains.find(q => q.t === tid); if (!t) return; if (t.s !== M.surf()) M.go(t.s, t.x, t.y); if (!w.free) { const k = .12; cam.x += (t.x - cam.x) * k; cam.y += (t.y - cam.y) * k }
       const q = cv.width / innerWidth, z = Math.min(cv.width, 520 * q), c = w.view; c.getContext('2d').drawImage(cv, (cv.width - z) / 2, (cv.height - z / 2) / 2, z, z / 2, 0, 0, c.width, c.height)
     },

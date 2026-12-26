@@ -48,7 +48,8 @@ def layers(n, d=0, frame=None, turn=None, sheet=False):
     if 'sheet' in n: return layers(n['sheet'], d, d if frame is None else frame, turn, True)
     if 'sheets' in n: return [l for g in n['sheets'] for l in layers(g, d, d if frame is None else frame, turn, True)]
     files = [n['filename']] if 'filename' in n else n.get('filenames')
-    if not files and n.get('stripes'): files = [n['stripes'][0]['filename']]
+    st = n.get('stripes') if not files else None
+    if st: files = [q['filename'] for q in st]
     if not files:
         for k in ('structure', 'picture', 'animation', 'sprite'):
             if n.get(k): return layers(n[k], d, frame, turn, sheet)
@@ -66,7 +67,14 @@ def layers(n, d=0, frame=None, turn=None, sheet=False):
     total = fc * dc if fc * dc > 1 else int(num(n.get('variation_count'), 1))
     line = int(num(n.get('line_length'))) or (int(num(n.get('frames'), 4)) if sheet else fc if dc > 1 and fc > 1 else total)
     line = max(line, 1); row = i // line
-    if len(files) > 1:
+    if st and len(st) > 1 and all(num(q.get('width_in_frames'), 1) == num(st[0].get('width_in_frames'), 1) for q in st):      # sheets below each other
+        line = int(num(st[0].get('width_in_frames'), 1)) or 1; row = i // line
+        for q in st:
+            f = q['filename']; tall = int(num(q.get('height_in_frames'), 1))
+            if row < tall: break
+            row -= tall
+    elif st: f = files[0]
+    elif len(files) > 1:
         per = int(num(n.get('lines_per_file'), 1)) or 1
         f = files[min(row // per, len(files) - 1)]; row %= per
     else: f = files[0]
@@ -150,6 +158,8 @@ def variants(t, p):
                 v[f'{k}.{d}'] = under + layers(find(p, 'structure.direction_' + name), (d + turn) % 4)
     elif t in ('pipe', 'infinity-pipe'):
         for m in range(16): v[str(m)] = layers(find(p, 'pictures.' + PIPES[m]))
+        for m, k in ((5, 'vertical'), (10, 'horizontal')): v[f'w{m}'] = [l for l in layers(find(p, f'pictures.straight_{k}_window')) if not l['sh']]; v[f'g{m}'] = layers(find(p, f'pictures.{k}_window_background'))
+        v['fl'] = layers(find(p, 'pictures.low_temperature_flow'))
     elif t == 'heat-pipe':
         for m in range(16): v[str(m)] = layers(find(p, 'connection_sprites.' + HEAT[m]))
     elif t == 'wall':
@@ -228,6 +238,10 @@ def variants(t, p):
         for d in range(4):
             head = [p.get('folded_animation')] if p.get('folded_animation') else [p.get('cannon_barrel_pictures'), p.get('cannon_base_pictures')]
             v[str(d)] = [l for q in b for l in layers(q, d)] + [l for q in head for l in layers(q, d, turn=d / 4)]
+            v[f'b{d}'] = [l for q in b for l in layers(q, d)]; v[f'i{d}'] = [l for q in head for l in layers(q, d, turn=d / 4)]
+        if t != 'turret':      # the gun while it aims, in 32 directions
+            aim = [p.get('prepared_animation') or p.get('attacking_animation')] if p.get('folded_animation') else [p.get('cannon_barrel_pictures'), p.get('cannon_base_pictures')]
+            for i in range(32): v[f'h{i}'] = [l for q in aim for l in layers(q, i // 8, turn=i / 32)]
     else:
         main = next((find(p, m) for m in MAIN if layers(find(p, m))), None)
         for d in range(4):
@@ -244,6 +258,16 @@ def variants(t, p):
                 if isinstance(w, dict) and w.get('always_draw') and w.get('apply_tint') != 'status' and not w.get('draw_as_light'):
                     ls += layers(w.get(DN[d] + '_animation') or w.get('animation'), d)
             if t == 'fusion-reactor': ls += [l for g in find(p, 'graphics_set.connections_graphics') or [] for l in layers(g.get('pictures'), frame=0)]
+            if t.endswith('combinator'):
+                for k in p:
+                    if k.endswith(('_symbol_sprites', 'stack_size_sprites', 'rocket_capacity_sprites')): v[f"y{k.replace('_symbol', '').replace('_sprites', '')}.{d}"] = layers(p[k], d)
+            if t == 'storage-tank' and d == 0: v['g'] = layers(find(p, 'pictures.window_background'))
+            if t == 'agricultural-tower' and d == 0:
+                c = find(p, 'crane.parts') or []
+                for q in c:
+                    if q.get('name') == 'hub': v |= {f'c{i}': [l for l in layers(q.get('rotated_sprite'), turn=i / 32)] for i in range(32)}
+                    if q.get('name') in ('arm_central', 'arm_outer'): v |= {f"{'m' if q['name'] == 'arm_central' else 'o'}{i}": layers(q.get('rotated_sprite'), turn=i / 16) for i in range(16)}
+                    if q.get('name') == 'grappler-claw': v['cg'] = layers(q.get('sprite') or q.get('rotated_sprite'))
             if t == 'roboport': ls += layers(p.get('base_patch')) + layers(p.get('door_animation_up')) + layers(p.get('door_animation_down'))
             v[str(d)] = ls
         if find(p, 'platform_graphics_set.picture'): v['p'] = layers(find(p, 'platform_graphics_set.picture'))
@@ -320,6 +344,14 @@ def icon(p):      # 64 x 64, from one picture or several on top of each other
             im = Image.merge('RGBA', [b.point(lambda v, q=q: int(v * min(q, 1))) for b, q in zip(im.split(), c)])
         sx, sy = xy(l.get('shift')); at = Image.new('RGBA', (64, 64)); at.paste(im, (round(32 + sx * 2 - w / 2), round(32 + sy * 2 - w / 2))); out.alpha_composite(at)
     return out
+def ends(p):      # where red and green wires are tied on: [red x, red y, green x, green y] for each direction; a second list for a combinator's output
+    def one(c):
+        w = find(c, 'points.wire') or find(c, 'wire') or {}
+        return [round(q, 3) for k in ('red', 'green') for q in xy(w.get(k))]
+    def every(c): return [one(q) for q in (c if isinstance(c, list) else [c])]
+    if p.get('input_connection_points'): return [every(p['input_connection_points']), every(p.get('output_connection_points'))]
+    c = p.get('circuit_connector') or p.get('circuit_wire_connection_points') or p.get('circuit_wire_connection_point') or (p.get('connection_points') if p.get('type') == 'electric-pole' else None)
+    return [every(c)] if c else None
 def altspec(p):      # where the game puts this building's alt mode icons: m main icon, i rows of icons by inventory, o where a drill drops
     q, a = p.get('icon_draw_specification') or {}, {}
     if q: a['m'] = [num(q.get('scale'), 1), num(q.get('scale_for_many'), 1), *xy(q.get('shift'))]
@@ -381,14 +413,20 @@ def main():
             if t == 'electric-pole': e['wp'] = [xy(c['wire'].get('copper')) for c in d[t][n]['connection_points']]
             if t == 'optimized-decorative' and d[t][n].get('render_layer') == 'decals': e['flat'] = 1
             if isinstance(d[t][n].get('speed'), (int, float)): e['sp'] = d[t][n]['speed']
-            a = altspec(d[t][n])
+            a, w = altspec(d[t][n]), ends(d[t][n])
             if a: e['a'] = a
+            if w: e['cw'] = w
+            q = d[t][n]; w = [q.get('vertical_window_bounding_box'), q.get('horizontal_window_bounding_box')] if t in ('pipe', 'infinity-pipe') else [q.get('window_bounding_box')] if t == 'storage-tank' else None
+            if w and all(w): e['w'] = [[*xy(b[0]), *xy(b[1])] for b in w]
+            if t == 'agricultural-tower' and find(q, 'crane.origin'): e['co'] = find(q, 'crane.origin')
             for k, parts in out.items():
                 e['v'][k] = parts if isinstance(parts, str) else {a: [*at.add(Image.frombytes('RGBA', b[4], b[5])), *b[4], *[round(q, 3) for q in b[:4]]] for a, b in parts.items()}
         at.flush()
     setup(o.game, o.mods); its = items(d, o.out)
     for f in SAVES: f.result()
     alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
-    json.dump({'items': its, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
+    fl = {n: [[round(v / 255, 3) for v in color(p.get(k)) or [128, 128, 128]] for k in ('base_color', 'flow_color')] for n, p in d['fluid'].items()}
+    sel = lambda p: [round(num(q), 2) for c in (p.get('selection_box') or p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)]
+    json.dump({'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('tree', 'cliff', 'optimized-decorative', 'simple-entity') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))
     print(f'{len(ents)} things, {len(tiles)} ground types, {time.time() - t0:.0f} s')
 if __name__ == '__main__': main()

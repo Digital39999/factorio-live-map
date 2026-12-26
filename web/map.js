@@ -5,6 +5,11 @@ const S = await (await fetch(SPRITES + 'sprites.json')).json()
 const REG = 16, UNITS = 12, mod = (a, n) => ((a % n) + n) % n
 const near = z => z >= 4, hash = (x, y) => { let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0 }
 
+// what is shown: everybody's own choice from the layers menu, kept in the browser. An admin can take parts away for all with /livemap in the game
+const BASE = {players: 1, trains: 1, enemies: 1, robots: 1, signals: 1, labels: 1, copper: 1, ghosts: 1, fluids: 1, screens: 1, panels: 1, aiming: 1, alerts: 1, circuit: 0, pollution: 0, turret: 0, logistic: 0}, MAY = {players: 'players', trains: 'trains', enemies: 'enemies', robots: 'robots', labels: 'tags', alerts: 'alerts', circuit: 'circuit', pollution: 'pollution', turret: 'cover', logistic: 'cover'}
+let may = {}; const show = Object.fromEntries(Object.keys(BASE).map(k => [k, (localStorage['map-' + k] ?? String(BASE[k])) === '1'])), can = k => may[k] !== false, on = k => show[k] && can(MAY[k] ?? k)
+function setShow(k, v) { show[k] = v; localStorage['map-' + k] = v ? '1' : '0'; if (k === 'copper' || k === 'ghosts') for (const a of areas.values()) a.v = 0; if (k === 'enemies' || k === 'robots' || k === 'signals') herd.length = 0 }
+
 // ---- GL ----
 const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(o)); return o }
 const prog = gl.createProgram()
@@ -123,7 +128,7 @@ function keyOf(t, d, x, X, Y, v) {
 }
 const get = (e, k) => { let p = e.v[k]; if (typeof p === 'string') p = e.v[p]; return p }
 const owners = new Map(), ORANGE = [.87, .5, .13]
-const T0 = S.tilePages, L = {belt: 11, decal: 0, dec: 1, ore: 2, railA: 3, railB: 4, railC: 5, shadow: 6, flat: 7, obj: 8, top: 9, up: 10}
+const T0 = S.tilePages, L = {belt: 11, decal: 0, dec: 1, ore: 2, railA: 3, railB: 4, railC: 5, shadow: 6, low: 6.5, flat: 7, obj: 8, gun: 8.5, top: 9, ghost: 9.5, up: 10}
 const put = (l, p, x, y, a = 1, c = [1, 1, 1]) => l.add(x + p[5], y + p[6], p[7], p[8], p[1], p[2], p[3], p[4], c[0], c[1], c[2], a, p[0] + T0)
 
 // ---- chunks ----
@@ -183,7 +188,7 @@ function ground(c) {
 }
 function things(c) {
   c.old = c.tint = false; if (!c.d) return
-  const ls = {}, on = k => ls[k] ??= new List(64), ox = c.cx * 32, oy = c.cy * 32; 
+  const ls = {}, guns = c.guns = [], tanks = c.tanks = [], on = k => ls[k] ??= new List(64), ox = c.cx * 32, oy = c.cy * 32; 
   const es = (Array.isArray(c.d.e) ? c.d.e : []).map(e => ({n: c.d.n[e[0]], x: e[1], y: e[2], d: e[3], v: e[4], g: e[5], p: e[6]})).sort((a, b) => a.y - b.y || a.x - b.x)
   for (const e of es) {
     const s = S.ents[e.n], x = e.x - ox, y = e.y - oy
@@ -195,9 +200,15 @@ function things(c) {
       for (const [q, z] of [['a', L.railA], ['b', L.railB], ['c', L.railC]]) { const p = get(s, (e.d & 14) + q); if (p?.b) put(on(up ? L.up : z), p.b, x, y) }
       continue
     }
+    if (s.v.h0) {      // the gun sits on its own layer, so it can turn while it aims
+      const q = (e.d >> 2) & 3, a = get(s, 'b' + q), b = get(s, 'i' + q), dye = e.p < 0 ? c.d.c[-e.p - 1] : (e.p && owners.get(e.p)) || (s.c ?? owners.get(0) ?? ORANGE); if (e.p >= 0) c.tint = true; if (e.g) { const p = get(s, q); if (p?.b) put(on(L.ghost), p.b, x, y, .45, [.55, .8, 1]); continue }
+      for (const p of [a, b]) if (p?.s) put(on(L.shadow), p.s, x, y, .5)
+      if (a?.b) put(on(L.obj), a.b, x, y); if (a?.m) put(on(L.obj), a.m, x, y, 1, dye); if (b?.b) put(on(L.gun), b.b, x, y); if (b?.m) put(on(L.gun), b.m, x, y, 1, dye); guns.push([e.x, e.y, s, q, dye]); continue
+    }
+    if (t === 'storage-tank' && !e.g && s.w) tanks.push([e.x, e.y, s])
     const k = keyOf(t, e.d, e.v, e.x, e.y, s.v), p = get(s, k) ?? get(s, 0) ?? get(s, Object.keys(s.v)[0]); if (!p) continue
-    if (e.g) { if (p.b) put(on(L.top), p.b, x, y, .45, [.55, .8, 1]); continue }     // a blueprint that is not built yet
-    if (p.s) put(on(L.shadow), p.s, x, y, .5)
+    if (e.g) { if (p.b) put(on(L.ghost), p.b, x, y, .45, [.55, .8, 1]); continue }     // a blueprint that is not built yet
+    if (p.s) put(on(t === 'pipe' ? L.low : L.shadow), p.s, x, y, .5)      // a pipe hides its own shadow
     if (p.b) put(on(t === 'resource' ? L.ore : t === 'pipe' || t === 'heat-pipe' ? L.flat : L.obj), p.b, x, y)
     if (p.m && !s.cs && e.p >= 0) c.tint = true       // wears a player's colour
     if (p.m) put(on(L.obj), p.m, x, y, 1, s.cs ? s.cs[Math.floor((e.v || 0) / 100) % s.cs.length] ?? s.cs[0] : e.p < 0 ? c.d.c[-e.p - 1] : (e.p && owners.get(e.p)) || (s.c ?? owners.get(0) ?? ORANGE))
@@ -218,7 +229,7 @@ function things(c) {
   c.m ??= {}
   for (const k in c.m) if (!ls[k]) c.m[k].runs = []
   for (const k in ls) upload(c.m[k] ??= mesh(), ls[k], gl.STATIC_DRAW)
-  c.alt = plan(c); c.d = null      // it is all on the graphics card now
+  c.alt = plan(c); c.win = null; c.d = null      // it is all on the graphics card now
 }
 function drop(c) { for (const m of [c.ground, c.wire, ...Object.values(c.m ?? {})]) if (m) { gl.deleteBuffer(m.b); gl.deleteVertexArray(m.vao) } }
 
@@ -301,16 +312,19 @@ function overlay(l, bx, by, X0, Y0, X1, Y1, trains) {
     n.forEach((q, i) => { if (q) icon(q, x + sx + (i % W - (W - 1) / 2) * k, y + sy + (H > 1 ? up * (H - 1) : 0) + Math.floor(i / W) * k, z) })
   }
   for (let cy = Math.floor(Y0 / 32); cy <= Math.floor(Y1 / 32); cy++) for (let cx = Math.floor(X0 / 32); cx <= Math.floor(X1 / 32); cx++) for (const [x, y, n] of chunks.get(K(cx, cy))?.alt?.arrows ?? []) pic(n, x - bx, y - by, 1)
+  for (const es of looks.values()) {
+    const [cx, cy] = es.at; if (cx * 16 > X1 + 1 || cx * 16 + 16 < X0 - 1 || cy * 16 > Y1 + 1 || cy * 16 + 16 < Y0 - 1) continue
+    for (const e of es) if (e[2] === 5) {
+      const [x, y, , f, ...n] = e, now = performance.now(); if (!e.drops || now > e.until) { e.until = now + 2000; e.drops = []; for (const i of n) { const u = x + i % 16, v = y + (i >> 4), m = shape(u, v); if (m !== undefined && dropAt(u, v, m)) e.drops.push([u + .5, v + .5]) } }
+      for (const [u, v] of e.drops) icon(f, u - bx, v - by, .5)
+    }
+  }
   const wagons = new Map()
   for (const es of alts.values()) {
     const [cx, cy] = es.at; for (const e of es) if (e[2] === 7) wagons.set(e[0], e)
     if (cx * 16 > X1 + 5 || cx * 16 + 16 < X0 - 5 || cy * 16 > Y1 + 5 || cy * 16 + 16 < Y0 - 5) continue
     for (const e of es) {
       const [x, y, kind, ...n] = e, X = x - bx, Y = y - by; if (kind === 7) continue
-      if (kind === 5) {
-        const now = performance.now(); if (!e.drops || now > e.until) { e.until = now + 2000; e.drops = []; for (const i of n.slice(1)) { const u = x + i % 16, v = y + (i >> 4), m = shape(u, v); if (m !== undefined && dropAt(u, v, m)) e.drops.push([u + .5, v + .5]) } }
-        for (const [u, v] of e.drops) icon(n[0], u - bx, v - by, .5); continue
-      }
       if (kind === 4) { for (let i = 0; i < n.length; i += 5) { const [f, u, v, d, way] = n.slice(i, i + 5), k = way ? .45 : .55, dx = [0, 1, 0, -1][d], dy = [-1, 0, 1, 0][d]; if (f) icon(f, u - bx, v - by, .5); pic(way === 2 ? `=${d}` : `~${way ? d : (d + 2) & 3}`, u - bx + dx * k, v - by + dy * k, 1) } continue }
       const [name, q] = planAt(x, y)?.at.get(K(x, y)) ?? [], b = S.ents[name], a = b?.a ?? {}, m = a.m ?? [1, 1, 0, 0]
       if (!b) continue
@@ -323,6 +337,77 @@ function overlay(l, bx, by, X0, Y0, X1, Y1, trains) {
     }
   }
   if (wagons.size) for (const v of trains) { const e = v.s === surf && wagons.get(v.u), m = S.ents[v.n]?.a?.m ?? [1, 1, 0, 0]; if (e) many(e.slice(3), v.x - bx + m[2], v.y - by + m[3], m) }
+}
+// ---- what is inside: fluid behind the windows of pipes and tanks, the screens of combinators ----
+const looks = new Map(), fluidAt = (u, v) => looks.get(K(u >> 4, v >> 4))?.fl.get((u & 15) + 16 * (v & 15))
+function look(x, y, l) { l.at = [x, y]; l.fl = new Map(); l.tank = new Map(); for (const e of l) if (e[2] === 5) for (const i of e.slice(4)) l.fl.set(i, e[3].slice(2)); else if (e[2] === 9) l.tank.set(K(e[0], e[1]), e); looks.set(K(x, y), l) }
+function plumbing(l, vis, bx, by, now) {
+  const flow = (f, x, y, w, h, s) => {      // the still colour, with the moving streaks over it
+    const [a, b] = S.fluids[f] ?? [[.5, .5, .5], [.6, .6, .6]]; l.add(x, y, w, h, 0, 0, 0, 0, ...a.map(v => Math.min(1, v * 1.5)), 1, -1); const q = s && get(s, 'fl')?.b; if (!q) return
+    const u = Math.min(q[3], w * 64), at = (now * .02) % Math.max(1, q[3] - u); l.add(x, y, w, h, q[1] + at, q[2], u, q[4], ...b, .75, q[0] + T0) }
+  for (const c of vis) {
+    if (!c.alt) continue
+    if (!c.win && settled(c)) { c.win = []; for (const [k, m] of c.alt.pipe) if (straight(m)) { const [u, v] = k.split(',').map(Number); if (!dropAt(u, v, m)) c.win.push([u, v, m, S.ents[c.alt.at.get(K(u + .5, v + .5))?.[0]]]) } }
+    for (const [u, v, m, s] of c.win ?? []) {
+      const w = s && get(s, 'w' + m)?.b, g = s && get(s, 'g' + m)?.b, r = s?.w?.[m === 5 ? 0 : 1]; if (!w || !r) continue; const x = u + .5 - bx, y = v + .5 - by, f = fluidAt(u, v)
+      if (g) put(l, g, x, y); if (f) flow(f, x + r[0], y + r[1], r[2] - r[0], r[3] - r[1], s); put(l, w, x, y)
+    }
+    for (const [x, y, s] of c.tanks ?? []) {
+      const r = s.w[0], g = get(s, 'g')?.b, X = x - bx + r[0], Y = y - by + r[1], w = r[2] - r[0], h = r[3] - r[1]; if (g) l.add(X - .05, Y - .1, w + .1, h + .2, g[1], g[2], g[3], g[4], 1, 1, 1, 1, g[0] + T0); else continue
+      const t = looks.get(K(Math.floor(x / 16), Math.floor(y / 16)))?.tank.get(K(x, y)); if (t) { const k = Math.min(1, t[4]); flow(t[3], X, Y + h * (1 - k), w, h * k) }
+    }
+  }
+}
+function screens(l, bx, by, X0, Y0, X1, Y1) {
+  for (const es of looks.values()) { const [cx, cy] = es.at; if (cx * 16 > X1 || cx * 16 + 16 < X0 || cy * 16 > Y1 || cy * 16 + 16 < Y0) continue
+    for (const e of es) if (e[2] === 10) { const [n, q] = planAt(e[0], e[1])?.at.get(K(e[0], e[1])) ?? [], p = S.ents[n] && get(S.ents[n], `y${e[3]}.${q}`); if (p?.b) put(l, p.b, e[0] - bx, e[1] - by) } }
+}
+// ---- red and green circuit wires, read square by square like alt mode ----
+const circuits = new Map()
+function tieAt(x, y, n, d, side) { const e = S.ents[n], l = e?.cw?.[side] ?? e?.cw?.[0]; if (!l?.length) return [x, y, x, y]; const p = l[(e.t === 'electric-pole' ? (d >> 1) & 3 : e.t.startsWith('rail') ? d : (d >> 2) & 3) % l.length]; return [x + p[0], y + p[1], x + p[2], y + p[3]] }
+function knit(x, y, l) {
+  const k = K(x, y), old = circuits.get(k), sig = JSON.stringify(l); if (old?.sig === sig) return; const v = [[], []]
+  for (const q of l) { const i = q[10] - 1, a = tieAt(...q.slice(0, 5)).slice(i * 2, i * 2 + 2), b = tieAt(...q.slice(5, 10)).slice(i * 2, i * 2 + 2), sag = Math.min(1, Math.hypot(a[0] - b[0], a[1] - b[1]) * .08), N = 10; let o = [a[0] - x * 16, a[1] - y * 16]
+    for (let j = 1; j <= N; j++) { const f = j / N, r = [a[0] + (b[0] - a[0]) * f - x * 16, a[1] + (b[1] - a[1]) * f + sag * 4 * f * (1 - f) - y * 16]; v[i].push(...o, ...r); o = r } }
+  const c = old ?? {at: [x, y], m: [0, 1].map(() => ({vao: gl.createVertexArray(), b: gl.createBuffer(), n: 0}))}; c.sig = sig; c.ends = new Set(l.flatMap(q => [K(q[0], q[1]), K(q[5], q[6])])); v.forEach((q, i) => fillLines(c.m[i], q)); circuits.set(k, c)
+}
+function fillLines(m, seg, usage = gl.STATIC_DRAW) { m.n = seg.length / 4; gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(seg), usage); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0); gl.vertexAttribDivisor(0, 1) }
+function strokes(Z, list) {      // [mesh, x, y, colour, half width in pixels]
+  if (!list.length) return; gl.useProgram(wp); gl.uniform2f(wu.scr, W, H); gl.uniform1f(wu.zoom, Z)
+  for (const [m, x, y, tone, thick] of list) if (m.n) { gl.uniform4f(wu.tone, ...tone); gl.uniform1f(wu.thick, thick); gl.uniform2f(wu.org, x, y); gl.bindVertexArray(m.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m.n) }
+  gl.useProgram(prog)
+}
+const tied = (x, y) => [...circuits.values()].some(c => c.ends.has(K(x, y)))
+// ---- turrets that aim and the arms of agricultural towers ----
+const aims = new Map(), cranes = new Map(), rope = {vao: gl.createVertexArray(), b: gl.createBuffer(), n: 0}, TILT = Math.SQRT1_2; let beams = []
+function turn(m) {
+  const t = performance.now(); for (const [x, y, o] of arr(m.a)) { const q = aims.get(K(x, y)); if (q) { q.to = o; q.at = t } else aims.set(K(x, y), {o, to: o, at: t}) }
+  for (const [x, y, a, b, z] of arr(m.k)) { const k = K(x, y), q = cranes.get(k); if (q) { q.to = [a, b, z]; q.at = t } else cranes.set(k, {x, y, p: [a, b, z], to: [a, b, z], at: t}) }
+}
+function guns(l, vis, bx, by, dt) {
+  const t = performance.now(); for (const [k, a] of aims) { if (t - a.at > 3000) { aims.delete(k); continue } let d = a.to - a.o; d -= Math.round(d); a.o = mod(a.o + d * (1 - Math.exp(-dt / 120)), 1) }
+  for (const c of vis) { c.aim = aims.size > 0 && !!c.guns?.some(g => aims.has(K(g[0], g[1]))); if (c.aim) for (const [x, y, s, q, dye] of c.guns) { const a = aims.get(K(x, y)), p = get(s, a ? 'h' + Math.round(a.o * 32) % 32 : 'i' + q); if (p?.b) put(l, p.b, x - bx, y - by); if (p?.m) put(l, p.m, x - bx, y - by, 1, dye) } }
+}
+function arms(l, bx, by, dt) {
+  const t = performance.now(), seg = []; beams = []; for (const [k, c] of cranes) {
+    if (t - c.at > 5000) { cranes.delete(k); continue } const f = 1 - Math.exp(-dt / 250); c.p = c.p.map((v, i) => v + (c.to[i] - v) * f)
+    const n = planAt(c.x, c.y)?.at.get(K(c.x, c.y))?.[0], s = S.ents[n]; if (!s?.co) continue
+    // the game looks at its 3D parts from half way up: depth and height are both shortened by the same amount
+    const [a, b, z] = c.p, [ox, oy, oz] = s.co, x = c.x + ox - bx, y = c.y + oy - oz * TILT + .45 - by, X = a - bx, Y = -b * TILT - by, top = Y - (oz + 1.5) * TILT, mx = x + (X - x) * .45, my = y + (top - y) * .45 - .75
+    const o = mod(Math.atan2(X - x, -(top + 1.5 * TILT - y)) / 2 / Math.PI, 1), hub = get(s, 'c' + Math.round(o * 32) % 32)?.b, claw = get(s, 'cg')?.b, part = q => get(s, q + Math.round(o * 16) % 16)?.b
+    beams.push([part('m'), x, y - .2, mx, my], [part('o'), mx, my, X, top]); seg.push(X, top, X, Y - (z + .4) * TILT); if (hub) put(l, hub, x, y); if (claw) put(l, claw, X, Y - z * TILT)
+  } fillLines(rope, seg, gl.STREAM_DRAW)
+}
+// one picture laid along a line, for the arms; a shorter arm shows less of it
+const bp = gl.createProgram(); gl.attachShader(bp, sh(gl.VERTEX_SHADER, `#version 300 es
+uniform vec4 ab, uv; uniform vec2 scr; uniform float wide; out vec2 t; void main(){ vec2 k = vec2(gl_VertexID & 1, gl_VertexID >> 1), d = normalize(ab.zw - ab.xy), n = vec2(-d.y, d.x);
+ vec2 p = mix(ab.zw, ab.xy, k.y) + n * (k.x - .5) * wide; gl_Position = vec4(p / scr * 2. - 1., 0, 1); gl_Position.y *= -1.; t = uv.xy + k * uv.zw; }`))
+gl.attachShader(bp, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float; uniform sampler2D s; in vec2 t; out vec4 o; void main(){ o = texture(s, t); }`)); gl.linkProgram(bp); const bu = Object.fromEntries(['ab', 'uv', 'scr', 'wide', 's'].map(n => [n, gl.getUniformLocation(bp, n)])), none = gl.createVertexArray()
+function lay(Z, x, y) {
+  if (!beams.length) return; gl.useProgram(bp); gl.bindVertexArray(none); gl.uniform2f(bu.scr, W, H); gl.uniform1i(bu.s, 0); gl.activeTexture(gl.TEXTURE0)
+  for (const [p, a, b, c, d] of beams) { if (!p) continue; const t = sheet(p[0] + T0, closeUp); if (!t.ready) continue; const h = Math.min(p[4], (Math.hypot(c - a, d - b) + .3) * 64); gl.bindTexture(gl.TEXTURE_2D, t.o); gl.uniform4f(bu.ab, x + a * Z, y + b * Z, x + c * Z, y + d * Z); gl.uniform4f(bu.uv, p[1] / S.page, (p[2] + p[4] - h) / S.page, p[3] / S.page, h / S.page); gl.uniform1f(bu.wide, p[7] * Z); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4) }
+  gl.useProgram(prog)
 }
 // ---- windows and overlays (web/windows.js): the map only draws the shapes they hand over ----
 let X = null; const shapes = {fill: mesh(), v: -1, lines: []}
@@ -343,7 +428,12 @@ function veil(sx, sy, Z) {
 function tap(px, py) {
   if (!X || !extras) return; const x = (px - innerWidth / 2) / cam.z + cam.x, y = (py - innerHeight / 2) / cam.z + cam.y, r = Math.max(2.5, 14 / cam.z)
   const t = live().trains.filter(q => q.s === surf && q.t).map(q => [Math.hypot(q.x - x, q.y - y), q]).sort((a, b) => a[0] - b[0])[0]; if (t?.[0] < r) return X.train(t[1].t)
-  if (cam.z < 6) return; const c = chunks.get(K(Math.floor(x / 32), Math.floor(y / 32))), p = c?.poles?.find(q => Math.abs(q[0] - x) < 1.1 && Math.abs(q[1] - y) < 1.1); if (p) X.power(p[0], p[1])
+  if (cam.z < 6) return X.miss(); let best = null
+  for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (const [k, [n, q]] of chunks.get(K(Math.floor(x / 32) + a, Math.floor(y / 32) + b))?.alt?.at ?? []) {
+    const i = k.indexOf(','), u = x - k.slice(0, i), v = y - k.slice(i + 1); if (u * u + v * v > 120) continue; const s = S.sel[n]; if (!s) continue; const [A, B, C, D] = TURN[S.ents[n].t === 'electric-pole' ? 0 : q], l = A * u + C * v, m = B * u + D * v
+    if (l < s[0] || l > s[2] || m < s[1] || m > s[3]) continue; const size = (s[2] - s[0]) * (s[3] - s[1]) + (S.ents[n].t === 'resource' ? 1e4 : /rail/.test(S.ents[n].t) ? 100 : 0); if (!best || size < best.size) best = {size, n, q, x: +k.slice(0, i), y: +k.slice(i + 1)}
+  }
+  if (!best) return X.miss(); if (S.ents[best.n].t === 'electric-pole' && !(on('circuit') && tied(best.x, best.y)) && can('power')) X.power(best.x, best.y); else X.entity(best)
 }
 const css = c => `rgb(${c.map(v => Math.round(v * 255))})`, tags = new Map(), chips = new Map()
 function setFollow(id) { follow = id; for (const [i, b] of chips) b.classList.toggle('on', i === id); if (id !== null) { cam.vx = cam.vy = 0; if (cam.tz < 14) { cam.tz = 28; cam.ax = cam.ay = 0 } } }
@@ -360,14 +450,16 @@ function people(ps) {
 }
 
 // map tags and station names: a small pool of labels, only for what is on screen
+const clean = t => String(t).replace(/\[(?:item|entity|fluid|virtual-signal|technology|recipe|planet|quality|tile|img|space-location|color|\/color|font|\/font)[^\]]*\]/g, '').trim()
 let signs = []; const pool = []
 function labels() {
   let n = 0
-  if (cam.z >= 1) for (const [s, x, y, t, stop] of signs) {
+  const text = []; if (show.panels && extras && cam.z >= 8) for (const l of looks.values()) for (const e of l) if (e[2] === 11) text.push([surf, e[0], e[1] - 1.1, clean(e[3]), 2])
+  if (cam.z >= 1) for (const [s, x, y, t, stop] of [...on('labels') ? signs : [], ...text]) {
     if (s !== surf || (stop && cam.z < 3)) continue
     const X = (x - cam.x) * cam.z + innerWidth / 2, Y = (y - cam.y) * cam.z + innerHeight / 2; if (X < -90 || Y < -20 || X > innerWidth + 90 || Y > innerHeight + 20 || n > 120) continue
     const e = pool[n] ??= $('#signs').appendChild(document.createElement('span')); n++
-    if (e.textContent !== t) e.textContent = t; e.className = stop ? 'stop' : ''; e.hidden = false; e.style.transform = `translate(${X}px,${Y + (stop ? cam.z * 1.2 : 0)}px) translate(-50%,-50%)`
+    if (e.textContent !== t) e.textContent = t; e.className = stop === 1 ? 'stop' : stop ? 'say' : ''; e.hidden = false; e.style.transform = `translate(${X}px,${Y + (stop === 1 ? cam.z * 1.2 : 0)}px) translate(-50%,-50%)`
   }
   for (; n < pool.length; n++) pool[n].hidden = true
 }
@@ -453,8 +545,8 @@ function build(rx, ry, r, size) {
   a.at = performance.now(); lacking = false; const all = [...vis, ...edge], z = PIX / (REG * 32), px = x => (x - rx * REG * 32) * z, py = y => (y - ry * REG * 32) * z, v = r.v, was = closeUp; closeUp = false
   scratch ??= blankTexture(PIX); target(scratch, PIX); gl.uniform1f(u.zoom, z)
   for (const c of vis) draw(c.ground, px(c.cx * 32), py(c.cy * 32))
-  for (const k of [L.decal, L.dec, L.ore, L.railA, L.railB, L.railC, L.belt, L.flat, L.shadow, L.obj, L.top, L.up]) layer(all, k, px, py)
-  cables(all, PIX, PIX, z, px, py)
+  for (const k of [L.decal, L.dec, L.ore, L.railA, L.railB, L.railC, L.belt, L.low, L.flat, L.shadow, L.obj, L.gun, L.top, ...show.ghosts ? [L.ghost] : [], L.up]) layer(all, k, px, py)
+  if (show.copper) cables(all, PIX, PIX, z, px, py)
   if (!lacking) { mips(scratch); a.o ??= blankTexture(size); target(a.o, size); gl.uniform1f(u.zoom, 1); stamp(scratch, 0, 0, size, size); mips(a.o); a.v = behind ? -1 : v }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.uniform2f(u.scr, W, H); gl.uniform1f(u.zoom, cam.z * R); closeUp = was
   return true
@@ -504,7 +596,7 @@ function frame(now) {
     const pass = k => layer(vis, k, sx, sy)
     for (const c of vis) draw(c.ground, sx(c.cx * 32), sy(c.cy * 32))
     const bx = Math.floor(cam.x), by = Math.floor(cam.y)
-    for (const v of [...st.trains, ...st.cars]) {
+    for (const v of [...on('trains') ? st.trains : [], ...st.cars]) {
       if (v.s !== surf) continue; const s = S.ents[v.n]; if (!s) continue; const n = Object.keys(s.v).length, p = get(s, Math.round((v.o ?? 0) * n) % n) ?? get(s, 0); if (!p) continue
       if (p.s) put(dl[1], p.s, v.x - bx, v.y - by, .5); if (p.b) put(dl[1], p.b, v.x - bx, v.y - by); const vc = v.c ?? owners.get(0) ?? s.c; if (p.m && vc) put(dl[1], p.m, v.x - bx, v.y - by, .8, vc)
     }
@@ -522,13 +614,17 @@ function frame(now) {
       if (q.s !== surf || q.v || !man) continue; const d = (q.d >> 1) & 7, p = get(man, q.move ? `r${d}.${Math.floor(now / 45) % 11}` : `i${d}`); if (!p) continue
       if (p.s) put(dl[1], p.s, q.x - bx, q.y - by, .5); if (p.b) put(dl[1], p.b, q.x - bx, q.y - by); if (p.m) put(dl[1], p.m, q.x - bx, q.y - by, 1, q.c)
     }
+    const inside = extras && cam.z >= 8; if (inside && show.fluids) plumbing(dl[0], vis, bx, by, now); if (inside && show.screens) screens(dl[1], bx, by, X0, Y0, X1, Y1)
+    guns(dl[1], vis, bx, by, dt); arms(dl[2], bx, by, dt)
     if (altSeen()) overlay(dl[2], bx, by, X0, Y0, X1, Y1, st.trains)
     dyn.forEach((m, i) => upload(m, dl[i], gl.STREAM_DRAW))
-    pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); pass(L.belt); pass(L.flat); pass(L.shadow); pass(L.obj); draw(dyn[1], sx(bx), sy(by)); pass(L.top); pass(L.up); draw(dyn[2], sx(bx), sy(by))
-    cables(vis, W, H, Z, sx, sy)
+    pass(L.decal); pass(L.dec); pass(L.ore); pass(L.railA); pass(L.railB); pass(L.railC); pass(L.belt); pass(L.low); pass(L.flat); draw(dyn[0], sx(bx), sy(by)); pass(L.shadow); pass(L.obj); layer(vis.filter(c => !c.aim), L.gun, sx, sy); draw(dyn[1], sx(bx), sy(by)); pass(L.top); if (show.ghosts) pass(L.ghost); pass(L.up)
+    if (show.copper) cables(vis, W, H, Z, sx, sy)
+    if (on('circuit') && extras) { const l = [], w = Math.max(Z < 8 ? .8 : 1.2, Z * .035); for (const c of circuits.values()) { const [x, y] = c.at; if (x * 16 < X1 + 40 && x * 16 + 16 > X0 - 40 && y * 16 < Y1 + 40 && y * 16 + 16 > Y0 - 40) { l.push([c.m[0], sx(x * 16), sy(y * 16), [.86, .13, .1, 1], w], [c.m[1], sx(x * 16), sy(y * 16), [.12, .78, .2, 1], w]) } } strokes(Z, l) }
+    strokes(Z, [[rope, sx(bx), sy(by), [.72, .38, .1, 1], Math.max(1, Z * .07)]]); lay(Z, sx(bx), sy(by)); draw(dyn[2], sx(bx), sy(by))
   } else {
     const bx = Math.floor(cam.x), by = Math.floor(cam.y), k = Math.max(3, 5 / cam.z)
-    for (const v of st.trains) if (v.s === surf) dl[1].add(v.x - bx - k / 2, v.y - by - k / 2, k, k, 0, 0, 0, 0, 1, .85, .3, 1, -1)
+    if (on('trains')) for (const v of st.trains) if (v.s === surf) dl[1].add(v.x - bx - k / 2, v.y - by - k / 2, k, k, 0, 0, 0, 0, 1, .85, .3, 1, -1)
     upload(dyn[1], dl[1], gl.STREAM_DRAW); draw(dyn[1], sx(bx), sy(by))
   }
   veil(sx, sy, Z)
@@ -536,20 +632,22 @@ function frame(now) {
   fill(close)
   labels()
   ab.classList.toggle('far', altOn && cam.z < ALTZ)
-  people(st.players)
-  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), altSeen(), JSON.stringify(X?.wants() ?? [])].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
+  people(on('players') ? st.players : [])
+  const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), flags(), JSON.stringify(X?.wants() ?? [])].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }
 setInterval(() => { history.replaceState(null, '', `#${surf}/${cam.x.toFixed(1)}/${cam.y.toFixed(1)}/${cam.z.toFixed(3)}`)
   for (const [k, t] of tex) if (t.ready && performance.now() - t.used > (/\d\.webp$/.test(k) ? 15000 : KEEP > 900 && k.endsWith('h.webp') ? Infinity : 60000)) { gl.deleteTexture(t.o); tex.delete(k) } }, 1000)
 
 // ---- connection ----
 let sock, worlds = []
+// which moving and close-up things the server should ask the game for: only what is switched on and near enough to see
+function flags() { const z = cam.z, x = extras && z >= 8; return (altSeen() && can('alt') ? 'a' : '') + (x && (show.fluids || show.screens || show.panels) || altSeen() ? 'l' : '') + (extras && on('circuit') && z >= 6 ? 'c' : '') + (on('enemies') ? 'e' : '') + (on('robots') ? 'r' : '') + (show.signals ? 'g' : '') + (x && show.aiming ? 't' : '') }
 function tell(list) {   // the area is only sent when close enough to see enemies and robots
   const w = innerWidth / 2 / cam.z, h = innerHeight / 2 / cam.z, f = v => Math.floor(v / 32)
-  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, a: altSeen(), w: X?.wants() ?? [], list}))
+  sock.send(JSON.stringify({s: surf, x: f(cam.x), y: f(cam.y), v: cam.z >= 6 ? [f(cam.x - w), f(cam.y - h), f(cam.x + w), f(cam.y + h)] : null, f: flags(), w: X?.wants() ?? [], list}))
 }
 const title = s => s.platform ? s.platform + (s.at ? ' · ' + s.at[0].toUpperCase() + s.at.slice(1) : '') : (s.name[0].toUpperCase() + s.name.slice(1)).replace(/[-_]/g, ' ')
-function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
+function go(s, x = 0, y = 0) { surf = s; cam.x = x; cam.y = y; cam.vx = cam.vy = 0; herd.length = 0; alts.clear(); looks.clear(); for (const c of circuits.values()) for (const m of c.m) { gl.deleteBuffer(m.b); gl.deleteVertexArray(m.vao) } circuits.clear(); aims.clear(); cranes.clear(); for (const c of chunks.values()) drop(c); chunks = new Map(); index = new Map(); regions = new Map(); tell(true); bar() }
 function bar() { if (nums) board(); $('#worlds').replaceChildren(...(worlds.length > 1 ? worlds : []).map(s => { const b = document.createElement('button'); b.textContent = title(s); b.className = s.i === surf ? 'on' : ''; b.onclick = () => { setFollow(null); go(s.i) }; return b })) }
 function seen(x, y, v) {
   const at = K(x, y); if (index.get(at) === v) return; index.set(at, v)
@@ -565,11 +663,13 @@ function connect() {
   sock.onmessage = e => {
     const m = JSON.parse(e.data)
     if (m.type === 'state') { const n = performance.now(); if (snaps.length) { gap += (Math.min(1000, n - snaps.at(-1).at) - gap) * .1; DELAY = Math.max(350, gap * 1.8) } snaps.push({at: n, tick: m.tick, players: arr(m.players), trains: arr(m.trains), cars: arr(m.cars)}); if (snaps.length > 12) snaps.splice(0, snaps.length - 12) }
-    else if (m.type === 'live') { if (m.s === surf) { herd.push({at: performance.now(), g: arr(m.g), m: new Map(arr(m.m).map((o, i) => [o[0] || 'x' + i, o]))}); if (herd.length > 8) herd.shift() } }
-    else if (m.type === 'extras') { extras = m.v; document.body.classList.toggle('plain', !m.v); if (!m.v) { alts.clear(); X?.off() } }
+    else if (m.type === 'live') { if (m.s === surf) { herd.push({at: performance.now(), g: arr(m.g), m: new Map(arr(m.m).map((o, i) => [o[0] || 'x' + i, o]))}); if (herd.length > 8) herd.shift(); turn(m) } }
+    else if (m.type === 'extras') { extras = m.v; may = m.may ?? {}; ab.style.display = can('alt') ? '' : 'none'; if (!can('alt')) alts.clear(); X?.may(); document.body.classList.toggle('plain', !m.v); if (!m.v) { alts.clear(); X?.off() } }
     else if (m.type === 'alt') { if (m.s === surf) for (const [x, y, l] of m.c) { l.at = [x, y]; alts.set(K(x, y), l) } }
+    else if (m.type === 'look') { if (m.s === surf) for (const q of m.c) look(...q) }
+    else if (m.type === 'wires') { if (m.s === surf) for (const q of m.c) knit(...q) }
     else if (m.type === 'labels') {
-      signs = arr(m.tags).map(t => [t[0], t[1], t[2], String(t[3]).replace(/\[(?:item|entity|fluid|virtual-signal|technology|recipe|planet|quality|tile|img|space-location|color|\/color|font|\/font)[^\]]*\]/g, '').trim(), t[4]]).filter(t => t[3])
+      signs = arr(m.tags).map(t => [t[0], t[1], t[2], clean(t[3]), t[4]]).filter(t => t[3])
       const was = [...owners].join(); owners.clear(); for (const c of arr(m.colors)) owners.set(c[0], c.slice(1)); if ([...owners].join() !== was) { for (const c of chunks.values()) if (c.g && c.tint) c.rev = -2; for (const a of areas.values()) a.v = 0 }
     }
     else if (m.type === 'win') X?.got(m.k, m.d)
@@ -581,7 +681,7 @@ function connect() {
   }
 }
 let nums = null, info = localStorage.info === '1'
-const ib = $('#info'); ib.onclick = () => { info = !info; localStorage.info = info ? '1' : '0'; board() }
+const ib = $('#info'), setInfo = v => { info = v; localStorage.info = v ? '1' : '0'; board() }; ib.onclick = () => setInfo(!info)
 const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : String(Math.round(n))
 const span = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`
 function board() {
@@ -600,4 +700,4 @@ function board() {
 }
 board()
  window.cam = cam; window.go = go; stats.areas = areas; connect(); requestAnimationFrame(frame)
-import(`/web/windows.js${new URL(import.meta.url).search}`).then(async m => { X = await m.start({S, SPRITES, cam, cv, live, setFollow, go: (...a) => { setFollow(null); go(...a) }, surf: () => surf, worlds: () => worlds, near: z => { cam.tz = Math.max(cam.tz, z); cam.ax = cam.ay = 0 }}); if (!extras) X.off() })
+import(`/web/windows.js${new URL(import.meta.url).search}`).then(async m => { X = await m.start({S, SPRITES, cam, cv, live, setFollow, go: (...a) => { setFollow(null); go(...a) }, surf: () => surf, worlds: () => worlds, title, show, setShow, can, on, labels: () => signs, now: () => state.tick ?? snaps.at(-1)?.tick ?? 0, tick: () => snaps.at(-1)?.tick ?? 0, alt: () => altOn, setAlt, info: () => info, setInfo, extras: () => extras, near: z => { cam.tz = Math.max(cam.tz, z); cam.ax = cam.ay = 0 }}); if (!extras) X.off() })

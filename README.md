@@ -19,7 +19,12 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
 | **Alt mode** | Recipes, modules, chest and wagon contents, fluids in pipes, flow arrows, filters, ammo and science packs, placed where the game puts them. Press Alt while zoomed in. |
-| **The game's own windows** | Electric network, technologies, trains and space platforms, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
+| **Small things** | Fluid behind pipe and tank windows, combinator screens, display panel text, turrets that aim and the agricultural tower's crane. |
+| **Circuits** | Red and green wires, and the signals on them when you click a building. |
+| **Click any building** | What it does, what is inside, its energy, fluids and signals. |
+| **The game's own windows** | Production, kills, electric network, technologies, trains, space platforms and what every robot network holds, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
+| **Search** | `Ctrl` + `F` finds buildings, items, players, stations and technologies, and marks where things stand, are made or are stored. |
+| **Alerts and events** | The game's alerts on the map, and a list of losses, research, rockets and who came or left. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
 | **Numbers** | Play time, evolution, kills, pollution, and how much CPU and memory Factorio itself uses. Off until you press Stats. |
@@ -37,6 +42,10 @@ Click a **train** to follow it and see its route, stops and cargo. The small pan
 ![The technology window](docs/tech.jpg)
 
 ![Pollution and turret coverage](docs/overlays.jpg)
+
+Everything can be switched on and off for yourself with the **list button** in the corner panel. Circuit wires start switched off:
+
+![Circuit wires, combinator screens and the signals of one combinator](docs/circuits.jpg)
 
 Press **Stats** when you want the numbers:
 
@@ -73,7 +82,11 @@ Open `http://your-server:8090`. That's it.
 
 > Already have your own compose file? Copy the `map` and `patch` parts into it. The map finds the RCON password by itself.
 
-**It stays out of the game's way.** While people play, the map may use at most 0.2% of the game's time, and it pauses if the game falls behind. Set `EXTRAS: "off"` on the map to switch alt mode, the windows and the overlays off for everyone.
+**It stays out of the game's way.** While people play, the map may use at most 0.2% of the game's time, and it pauses if the game falls behind.
+
+**Admins choose what visitors see.** Type `/livemap` in the game and tick what the map may show. What is switched off is not asked from the game at all. Chat starts switched off, because anyone who can open the page could read it.
+
+Set `EXTRAS: "off"` on the map to switch alt mode, search, the windows and the overlays off for everyone.
 
 > Start it the first time while nobody is playing. It then reads the whole world in about a minute instead of slowly.
 

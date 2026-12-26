@@ -27,6 +27,12 @@ Factorio runs every command on the server and on each player's own computer, so 
 
 With nobody online Factorio pauses itself (`auto_pause`), but every command still moves the paused world one step. So the map asks each thing once, keeps the answers, and only checks every 10 seconds whether somebody has joined, or sooner if Factorio gets busier.
 
+A window somebody just opened goes first in line; what is already open refreshes when its turn comes. For the search the map reads what machines make and chests hold about once an hour per square, always last in line, and answers searches from memory.
+
+What admins switch off with `/livemap` is stored in the save. The map notices within a second and stops asking for it.
+
+A separate mod would not be faster: its code runs on the same main thread as this script, and every player would need to install it.
+
 The last answers are also kept in `cache/world.sqlite`, next to the map itself. After a restart of the map, or while the game server is off, everybody still sees the last known state: power, research, trains, platforms and the numbers.
 
 The first time, the map reads everything discovered, whether or not anybody has the page open. That took about a minute for 2,500 chunks on an empty server, and is slower while people play so the game stays smooth. It is remembered in `cache/`, so later starts show everything at once. With no browser open only changed chunks are asked for.

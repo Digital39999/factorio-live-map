@@ -13,9 +13,10 @@ PIECES = {'frame': (0, 0), 'deep': (17, 0, 42, 8), 'shallow': (17, 0, 76, 8), 'd
 SLOTS = {'slot': (0, 424), 'slothover': (80, 424), 'slotbtn': (0, 736), 'slotbtnhover': (80, 736), 'slotbtnclick': (160, 736)}
 TILES = {'tileslot': (40, 40), 'tilerow': (278, 56), 'tiletech': (72, 100), 'tileplan': (400, 36)}
 SPRITES = ['close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
-           'side_menu_technology_icon', 'warning_icon', 'no_path_icon', 'destination_full_icon', 'play', 'recipe_arrow', 'questionmark', 'space_age_icon']
+           'side_menu_technology_icon', 'warning_icon', 'no_path_icon', 'destination_full_icon', 'play', 'recipe_arrow', 'questionmark', 'space_age_icon', 'search', 'list_view', 'side_menu_logistic_networks_icon', 'side_menu_alerts_config_icon', 'check_mark',
+           'danger_icon', 'destroyed_icon', 'ammo_icon', 'fuel_icon', 'not_enough_repair_packs_icon', 'not_enough_construction_robots_icon', 'no_building_material_icon', 'no_storage_space_icon', 'no_platform_storage_space_icon', 'no_roboport_storage_space_icon', 'fluid_mixing_icon']
 WORDS = ['gui-electric-network', 'gui-train-state', 'gui-trains', 'gui-train', 'gui-train-wait-condition-description', 'gui-technology', 'gui-technology-queue', 'gui-technologies-list', 'gui-technology-preview',
-         'gui-space-platforms', 'gui-space-platform', 'gui-map-view-settings', 'gui-current-research', 'space-platform-state', 'gui-production']
+         'gui-space-platforms', 'gui-space-platform', 'gui-map-view-settings', 'gui-current-research', 'space-platform-state', 'gui-production', 'gui-kills', 'gui-logistic', 'gui-alert-tooltip', 'alerts-config-gui', 'entity-status']
 
 def uri(im):
     b = io.BytesIO(); im.save(b, 'PNG', optimize=True); return 'data:image/png;base64,' + base64.b64encode(b.getvalue()).decode()
@@ -47,6 +48,7 @@ def main():
     pic = {k: piece(*v) for k, v in PIECES.items() if k != 'techbar'}
     g['skin'] = {k: uri(v) for k, v in pic.items()}
     g['skin'] |= {k: uri(skin.crop((x, y, x + 80, y + 80))) for k, (x, y) in SLOTS.items()}
+    g['skin'] |= {k: uri(skin.crop((x, 132, x + 28, 160))) for k, x in (('check', 0), ('checkoff', 28), ('checkhover', 56))}
     groove, floor = piece(282, 17), skin.getpixel((42, 8))
     for k, (w, h) in TILES.items():
         im = Image.new('RGBA', (w * 2, h * 2), floor); q = nine(groove, w * 2 - 16, h * 2 - 16); im.alpha_composite(q, (8, 8)); g['skin'][k] = uri(im)
@@ -98,7 +100,7 @@ def main():
     at.flush()
     for f in B.SAVES: f.result()
     names = {}
-    for k, f in (('i', 'item'), ('e', 'entity'), ('f', 'fluid'), ('r', 'recipe'), ('t', 'technology'), ('p', 'space-location'), ('v', 'virtual-signal'), ('q', 'quality'), ('m', 'ammo-category')):
+    for k, f in (('i', 'item'), ('e', 'entity'), ('f', 'fluid'), ('r', 'recipe'), ('t', 'technology'), ('p', 'space-location'), ('v', 'virtual-signal'), ('q', 'quality'), ('m', 'ammo-category'), ('a', 'achievement')):
         q = f'{o.dump}/{f}-locale.json'
         if os.path.exists(q): names[k] = json.load(open(q, encoding='utf8'))['names']
     q = f'{o.dump}/technology-locale.json'; desc = json.load(open(q, encoding='utf8')).get('descriptions', {}) if os.path.exists(q) else {}

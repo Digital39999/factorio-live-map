@@ -57,13 +57,63 @@ M.events = {}
 local function on(names, fn)
   for _, n in pairs(names) do local id = defines.events[n]; if id then M.events[id] = fn end end
 end
+-- what happened lately: chat, people coming and going, research, losses. The newest 80 are kept in the save
+local function note(kind, who, text, s, x, y)
+  local m = store(); m.log, m.logged = m.log or {}, (m.logged or 0) + 1
+  m.log[#m.log + 1] = {i = m.logged, t = game.tick, k = kind, w = who, d = text, s = s, x = x, y = y}
+  if #m.log > 80 then table.remove(m.log, 1) end
+end
+local function named(ev) local p = ev.player_index and game.get_player(ev.player_index); return p and p.name or nil end
 on({"on_built_entity","on_robot_built_entity","on_space_platform_built_entity","script_raised_built","script_raised_revive",
-  "on_player_mined_entity","on_robot_mined_entity","on_space_platform_mined_entity","script_raised_destroy","on_entity_died",
+  "on_player_mined_entity","on_robot_mined_entity","on_space_platform_mined_entity","script_raised_destroy",
   "on_player_rotated_entity","on_player_flipped_entity","on_resource_depleted","on_entity_cloned","on_tower_planted_seed",
   "on_tower_mined_plant","on_biter_base_built"}, on_entity)
 on({"on_player_built_tile","on_robot_built_tile","on_space_platform_built_tile","on_player_mined_tile","on_robot_mined_tile",
   "on_space_platform_mined_tile","script_raised_set_tiles"}, on_tiles)
 on({"on_chunk_charted"}, on_chart)
+on({"on_entity_died"}, function(ev)
+  on_entity(ev); local e = ev.entity
+  if e.valid and e.force.name == "player" and e.type ~= "character" and not SKIP[e.type] then
+    local l = store().log; l = l and l[#l]      -- a whole wall going down is one line, not two hundred
+    if l and l.k == "lost" and l.w == e.name and l.s == e.surface_index and game.tick - l.t < 1800 then l.n, l.t = (l.n or 1) + 1, game.tick; store().logged = store().logged + 1; l.i = store().logged
+    else note("lost", e.name, nil, e.surface_index, math.floor(e.position.x), math.floor(e.position.y)) end
+  end
+end)
+on({"on_console_chat"}, function(ev) if ev.message then note("chat", named(ev), string.sub(ev.message, 1, 300)) end end)
+on({"on_player_joined_game"}, function(ev) note("join", named(ev)) end)
+on({"on_player_left_game"}, function(ev) note("left", named(ev)) end)
+on({"on_player_died"}, function(ev)
+  local p, c = game.get_player(ev.player_index), ev.cause
+  if p then note("died", p.name, c and c.valid and c.name or nil, p.physical_surface_index, math.floor(p.physical_position.x), math.floor(p.physical_position.y)) end
+end)
+on({"on_research_finished"}, function(ev) if not ev.by_script and ev.research.force.name == "player" then note("research", nil, ev.research.name) end end)
+on({"on_rocket_launched"}, function(ev) local e = ev.rocket_silo; if e and e.valid then note("rocket", nil, nil, e.surface_index, math.floor(e.position.x), math.floor(e.position.y)) end end)
+on({"on_achievement_gained"}, function(ev) note("achievement", named(ev), type(ev.achievement) == "string" and ev.achievement or ev.achievement.name) end)
+
+-- The settings window, opened in the game with /livemap by an admin: what visitors of the map may see
+local PARTS = {{"players", "Players"}, {"chat", "Chat (anyone who can open the map reads it)"}, {"log", "Events: losses, research, people joining"}, {"alerts", "Alerts"}, {"enemies", "Enemies"}, {"robots", "Robots"}, {"trains", "Trains and schedules"},
+  {"platforms", "Space platforms"}, {"tags", "Map tags and station names"}, {"alt", "Alt mode"}, {"circuit", "Circuit wires and signals"}, {"entity", "Clicking a building for its status and contents"}, {"networks", "Robot network contents"},
+  {"production", "Production and kill statistics"}, {"power", "Electric network"}, {"research", "Technologies"}, {"pollution", "Pollution"}, {"cover", "Turret and robot coverage"}, {"search", "Search"}, {"stats", "Numbers in the corners"}}
+local function allowed(k) local v = (store().set or {})[k]; if v == nil then return k ~= "chat" end; return v end
+local function settings(p)
+  local g = p.gui.screen; if g.livemap_config then g.livemap_config.destroy(); p.opened = nil; return end
+  local w = g.add{type = "frame", name = "livemap_config", direction = "vertical"}
+  local bar = w.add{type = "flow", direction = "horizontal"}; bar.drag_target = w
+  bar.add{type = "label", caption = "Live map", style = "frame_title", ignored_by_interaction = true}
+  local d = bar.add{type = "empty-widget", style = "draggable_space_header", ignored_by_interaction = true}; d.style.horizontally_stretchable, d.style.height = true, 24
+  bar.add{type = "sprite-button", name = "livemap_close", sprite = "utility/close", style = "frame_action_button"}
+  local l = w.add{type = "frame", style = "inside_shallow_frame_with_padding", direction = "vertical"}
+  l.add{type = "label", caption = "What visitors of the web map can see. Off means it is not asked from the game at all."}
+  for _, q in pairs(PARTS) do l.add{type = "checkbox", name = "livemap_set_" .. q[1], caption = q[2], state = allowed(q[1])} end
+  w.auto_center = true; p.opened = w
+end
+on({"on_gui_checked_state_changed"}, function(ev)
+  local k = ev.element and ev.element.valid and ev.element.name:match("^livemap_set_(%l+)$"); local p = game.get_player(ev.player_index)
+  if k and p and p.admin then local m = store(); m.set, m.rev = m.set or {}, (m.rev or 0) + 1; m.set[k] = ev.element.state end
+end)
+local function shut(ev) if ev.element and ev.element.valid and (ev.element.name == "livemap_config" or ev.element.name == "livemap_close") then local w = game.get_player(ev.player_index).gui.screen.livemap_config; if w then w.destroy() end end end
+on({"on_gui_click"}, function(ev) if ev.element and ev.element.valid and ev.element.name == "livemap_close" then shut(ev) end end)
+on({"on_gui_closed"}, shut)
 
 local function reply(v) rcon.print(helpers.table_to_json(v)) end
 local function try(f, ...) local ok, v = pcall(f, ...); if ok then return v end end
@@ -210,6 +260,12 @@ local function command(name, fn)
   end)
 end
 function M.add_commands()
+  commands.add_command("livemap", "Choose what the web map shows (admins)", function(ev)
+    local p = ev.player_index and game.get_player(ev.player_index); if not p then return end
+    if p.admin then settings(p) else p.print("Only admins can change the live map.") end
+  end)
+  command("lm_config", function() local o = {}; for _, q in pairs(PARTS) do o[q[1]] = allowed(q[1]) end; reply(o) end)
+  command("lm_log", function() local m = store(); reply(m.log or {}) end)
   command("lm_state", function() reply(state()) end)
   command("lm_surfaces", function()
     local out = {}
@@ -242,19 +298,29 @@ function M.add_commands()
   end)
   -- things that move, only in chunks the force can see right now, like the game's own map
   command("lm_live", function(q)
-    local s, x1, y1, x2, y2 = q:match("^(%d+) (-?%d+) (-?%d+) (-?%d+) (-?%d+)$")
+    local s, x1, y1, x2, y2, what = q:match("^(%d+) (-?%d+) (-?%d+) (-?%d+) (-?%d+) ?(%l*)$")
     s = game.surfaces[tonumber(s)]
-    local out, f, SIG = {m = {}, g = {}}, game.forces.player, defines.signal_state
+    local kinds, own = {}, {}      -- own turrets and towers are known without a radar
+    for _, k in pairs{{"e", "unit", "spider-unit", "segmented-unit", "segment"}, {"r", "construction-robot", "logistic-robot", "combat-robot"}, {"g", "rail-signal", "rail-chain-signal"}, {"a", "ammo-turret", "electric-turret", "fluid-turret", "artillery-turret", "agricultural-tower"}} do
+      if what:find(k[1]) then for i = 2, #k do kinds[#kinds + 1] = k[i]; if k[1] == "a" then own[#own + 1] = k[i] end end end
+    end
+    local out, f, SIG = {m = {}, g = {}, a = {}, k = {}}, game.forces.player, defines.signal_state
     local CH = defines.chain_signal_state
     for cy = tonumber(y1), tonumber(y2) do for cx = tonumber(x1), tonumber(x2) do
-      if #out.m < 1500 and f.is_chunk_visible(s, {cx, cy}) then
+      local kinds = f.is_chunk_visible(s, {cx, cy}) and kinds or f.is_chunk_charted(s, {cx, cy}) and own or {}
+      if #kinds > 0 and #out.m < 1500 then
         local area = {{cx * 32, cy * 32}, {cx * 32 + 32, cy * 32 + 32}}
-        for _, e in pairs(s.find_entities_filtered{area = area, type = {"unit", "spider-unit", "segmented-unit", "segment", "construction-robot", "logistic-robot", "combat-robot", "rail-signal", "rail-chain-signal"}}) do
+        for _, e in pairs(s.find_entities_filtered{area = area, type = kinds}) do
           local p, ty = e.position, e.type
           if ty == "rail-signal" or ty == "rail-chain-signal" then
             local c, v = 0, ty == "rail-chain-signal" and e.chain_signal_state or nil
             if v then c = v == CH.all_open and 0 or v == CH.partially_open and 2 or 3 else v = e.signal_state; c = v == SIG.open and 0 or v == SIG.closed and 3 or 1 end
             out.g[#out.g + 1] = {p.x, p.y, c}
+          elseif ty == "agricultural-tower" then
+            local c = try(function() return e.crane_end_position_3d end)
+            if c then out.k[#out.k + 1] = {p.x, p.y, r2(c.x or c[1]), r2(c.y or c[2]), r2(c.z or c[3])} end
+          elseif ty:sub(-6) == "turret" then
+            if e.force == f and try(function() return e.shooting_target end) then out.a[#out.a + 1] = {r2(p.x), r2(p.y), r2(e.orientation * 100) / 100} end
           elseif p.x >= area[1][1] and p.x < area[2][1] and p.y >= area[1][2] and p.y < area[2][2] then
             out.m[#out.m + 1] = {e.unit_number or 0, e.name, r2(p.x), r2(p.y), r2(try(function() return e.orientation end) or 0)}
           end
@@ -351,7 +417,7 @@ function M.add_commands()
   local JOINTS, MODULES = {}, {["assembling-machine"] = true, ["furnace"] = true, ["rocket-silo"] = true, ["lab"] = true, ["mining-drill"] = true}
   for _, t in pairs{"assembling-machine","furnace","pump","valve","boiler","generator","fusion-reactor","fusion-generator","offshore-pump","thruster","fluid-turret","mining-drill"} do JOINTS[t] = true end
   local GHOST = {["assembling-machine"] = machine, ["inserter"] = ALT.inserter, ["splitter"] = split}
-  local KINDS, seen = {"pipe", "infinity-pipe", "entity-ghost"}, {}
+  local KINDS, seen = {"entity-ghost"}, {}
   for _, l in pairs{ALT, JOINTS, MODULES} do for k in pairs(l) do if not seen[k] then seen[k] = true; KINDS[#KINDS + 1] = k end end end
   local function describe(e, p, ty, o)
     local at = "[" .. r2(p.x) .. "," .. r2(p.y) .. ","
@@ -363,26 +429,69 @@ function M.add_commands()
     if MODULES[ty] then local m = slots(e.get_module_inventory()); if #m > 0 then o[#o + 1] = at .. '3,"' .. table.concat(m, '","') .. '"]' end end
     if JOINTS[ty] and e.fluids_count > 0 then local j = joints(e); if #j > 0 then o[#o + 1] = at .. "4," .. table.concat(j, ",") .. "]" end end
   end
-  command("lm_alt", function(q)
+  -- what combinators do, as the name of the picture on their screen
+  local DO = {["*"] = "multiply", ["/"] = "divide", ["+"] = "plus", ["-"] = "minus", ["%"] = "modulo", ["^"] = "power", ["<<"] = "left_shift", [">>"] = "right_shift", AND = "and", OR = "or", XOR = "xor",
+    ["<"] = "less", [">"] = "greater", ["="] = "equal", ["≠"] = "not_equal", ["!="] = "not_equal", ["≤"] = "less_or_equal", ["<="] = "less_or_equal", ["≥"] = "greater_or_equal", [">="] = "greater_or_equal",
+    count = "count", random = "random", ["stack-size"] = "stack_size", ["rocket-capacity"] = "rocket_capacity", ["quality-filter"] = "quality", ["quality-transfer"] = "quality", ["quality-select"] = "quality", time = "time"}
+  local function job(e, ty)
+    local c = e.get_control_behavior(); c = c and c.parameters
+    if ty == "arithmetic-combinator" then return DO[c and c.operation or "*"] end
+    if ty == "decider-combinator" then local q = c and c.conditions and c.conditions[1]; return DO[q and q.comparator or "<"] end
+    if c and c.operation and c.operation ~= "select" then return DO[c.operation] end
+    return c and c.select_max == false and "min" or "max"
+  end
+  -- squares of 16 x 16 tiles, one line of answers each
+  local function squares(q, kinds, each, last)
     local s, rest = q:match("^(%d+)(.*)$"); s = game.surfaces[tonumber(s)]
     local lines = {}
     for x, y in rest:gmatch(" (-?%d+) (-?%d+)") do
-      x, y = x * 16, y * 16; local o, pipes = {}, {}
+      x, y = x * 16, y * 16; local o, more = {}, {}
       if s and game.forces.player.is_chunk_charted(s, {math.floor(x / 32), math.floor(y / 32)}) then
-        for _, e in pairs(s.find_entities_filtered{area = {{x, y}, {x + 16, y + 16}}, type = KINDS, force = "player"}) do
-          local p, ty = e.position, e.type
-          if p.x >= x and p.x < x + 16 and p.y >= y and p.y < y + 16 then
-            if ty == "pipe" or ty == "infinity-pipe" then
-              local f = e.get_fluid(1)
-              if f then local l = pipes[f.name]; if not l then l = {}; pipes[f.name] = l end; l[#l + 1] = math.floor(p.x) - x + 16 * (math.floor(p.y) - y) end
-            else pcall(describe, e, p, ty, o) end
-          end
+        for _, e in pairs(s.find_entities_filtered{area = {{x, y}, {x + 16, y + 16}}, type = kinds, force = "player"}) do
+          local p = e.position
+          if p.x >= x and p.x < x + 16 and p.y >= y and p.y < y + 16 then pcall(each, e, p, e.type, o, more, x, y) end
         end
       end
-      for n, l in pairs(pipes) do o[#o + 1] = "[" .. x .. "," .. y .. ',5,"f:' .. n .. '",' .. table.concat(l, ",") .. "]" end
+      if last then last(o, more, x, y) end
       lines[#lines + 1] = "[" .. table.concat(o, ",") .. "]"
     end
     rcon.print(table.concat(lines, "\n"))
+  end
+  command("lm_alt", function(q) squares(q, KINDS, describe) end)
+  -- what pipes, tanks and screens show: 5 pipes, 9 a tank (fluid, how full), 10 a combinator's screen, 11 the text of a display panel
+  local LOOK = {"pipe", "infinity-pipe", "storage-tank", "arithmetic-combinator", "decider-combinator", "selector-combinator", "display-panel"}
+  command("lm_look", function(q)
+    squares(q, LOOK, function(e, p, ty, o, pipes, x, y)
+      if ty == "pipe" or ty == "infinity-pipe" then
+        local f = e.get_fluid(1)
+        if f then local l = pipes[f.name]; if not l then l = {}; pipes[f.name] = l end; l[#l + 1] = math.floor(p.x) - x + 16 * (math.floor(p.y) - y) end
+        return
+      end
+      local at = "[" .. r2(p.x) .. "," .. r2(p.y) .. ","
+      if ty == "storage-tank" then local f = e.get_fluid(1); if f then o[#o + 1] = at .. '9,"' .. f.name .. '",' .. r2(f.amount / math.max(1, e.get_fluid_capacity(1))) .. "]" end
+      elseif ty == "display-panel" then local t = e.display_panel_text; if type(t) == "string" and t ~= "" and e.display_panel_always_show then o[#o + 1] = at .. "11," .. helpers.table_to_json{t}:sub(2, -2) .. "]" end
+      else local n = job(e, ty); if n then o[#o + 1] = at .. '10,"' .. n .. '"]' end end
+    end, function(o, pipes, x, y)
+      for n, l in pairs(pipes) do o[#o + 1] = "[" .. x .. "," .. y .. ',5,"f:' .. n .. '",' .. table.concat(l, ",") .. "]" end
+    end)
+  end)
+  -- red and green wires, each once: x, y, name, turn, side (1 = a combinator's output) for both ends, then 1 red or 2 green
+  local W, CIRC = defines.wire_connector_id, {"electric-pole", "arithmetic-combinator", "decider-combinator", "selector-combinator", "constant-combinator", "power-switch", "inserter", "transport-belt", "splitter", "loader", "loader-1x1", "container",
+    "logistic-container", "infinity-container", "linked-container", "proxy-container", "furnace", "assembling-machine", "boiler", "offshore-pump", "pipe", "infinity-pipe", "pipe-to-ground", "radar", "lamp", "wall", "gate", "lab", "accumulator", "land-mine", "rocket-silo", "cargo-landing-pad", "roboport",
+    "storage-tank", "pump", "valve", "reactor", "heat-pipe", "mining-drill", "ammo-turret", "electric-turret", "artillery-turret", "fluid-turret", "train-stop", "rail-signal", "rail-chain-signal", "programmable-speaker", "display-panel", "space-platform-hub", "asteroid-collector", "agricultural-tower"}
+  local ENDS = {{W.circuit_red, 1}, {W.circuit_green, 2}, {W.combinator_output_red, 1}, {W.combinator_output_green, 2}}
+  local OUT = {[W.combinator_output_red] = 1, [W.combinator_output_green] = 1}
+  local function tip(e, id) local p = e.position; return r2(p.x) .. "," .. r2(p.y) .. ',"' .. e.name .. '",' .. (e.type == "electric-pole" and pole_turn(e) or e.supports_direction and e.direction or 0) .. "," .. (OUT[id] or 0) end
+  command("lm_wires", function(q)
+    squares(q, CIRC, function(e, p, ty, o)
+      for i = 1, ty:sub(-10) == "combinator" and 4 or 2 do
+        local c = e.get_wire_connector(ENDS[i][1], false)
+        if c then for _, w in pairs(c.real_connections) do
+          local t, u = w.target.owner, e.unit_number
+          if w.origin ~= defines.wire_origin.radars and (t.unit_number > u or t.unit_number == u and w.target.wire_connector_id > ENDS[i][1]) then o[#o + 1] = "[" .. tip(e, ENDS[i][1]) .. "," .. tip(t, w.target.wire_connector_id) .. "," .. ENDS[i][2] .. "]" end
+        end end
+      end
+    end)
   end)
   -- windows: only asked while somebody has one open
   local PREC = {}
@@ -418,6 +527,129 @@ function M.add_commands()
       out[#out + 1] = "[" .. table.concat(l, ",") .. "]"
     end end
     rcon.print("[" .. table.concat(out, ",") .. "]")
+  end)
+  -- production, fluids, kills, pollution and buildings: the same numbers as the game's own windows
+  local FLOWS = {"get_item_production_statistics", "get_fluid_production_statistics", "get_kill_count_statistics", false, "get_entity_build_count_statistics"}
+  local function flows(s, k)
+    s, k = game.surfaces[tonumber(s)], tonumber(k); if not s then return end
+    if k == 4 then return s.pollution_statistics end
+    return game.forces.player[FLOWS[k]](s)
+  end
+  command("lm_prod", function(q)
+    local s, k, p = q:match("^(%d+) (%d) (%d)$"); local st, out = flows(s, k), {}
+    if not st then reply{gone = true}; return end
+    for i, c in pairs{"input", "output"} do
+      local l, at = {}, PREC[tonumber(p)]
+      for n, all in pairs(st[c .. "_counts"]) do
+        local v = at and st.get_flow_count{name = n, category = c, precision_index = at, count = true} or all
+        if v > 0 then l[#l + 1] = '["' .. n .. '",' .. string.format("%.5g", v) .. "]" end
+      end
+      out[i] = "[" .. table.concat(l, ",") .. "]"
+    end
+    rcon.print('{"lists":[' .. table.concat(out, ",") .. "]}")
+  end)
+  command("lm_pflow", function(q)
+    local s, kind, p, k, a, b, by, names = q:match("^(%d+) (%d) (%d) (%l+) (%d+) (%d+) (%d+) (.+)$")
+    local st, out = flows(s, kind), {}
+    if st then for n in names:gmatch("%S+") do
+      local l = {}
+      for i = tonumber(a), tonumber(b), tonumber(by) do l[#l + 1] = string.format("%.4g", st.get_flow_count{name = n, category = k, precision_index = PREC[tonumber(p)], sample_index = i, count = false}) end
+      out[#out + 1] = "[" .. table.concat(l, ",") .. "]"
+    end end
+    rcon.print("[" .. table.concat(out, ",") .. "]")
+  end)
+  local STATUS = {}; for k, v in pairs(defines.entity_status) do STATUS[v] = k end
+  local function contents(inv, most)
+    local l, o = inv.get_contents(), {}; table.sort(l, function(a, b) return a.count > b.count or a.count == b.count and a.name < b.name end)
+    for i = 1, math.min(most, #l) do o[i] = {l[i].name, l[i].count, l[i].quality ~= "normal" and l[i].quality or nil} end
+    return o
+  end
+  local function signals(e)
+    local o = {}
+    for i = 1, 4 do
+      local c = e.get_wire_connector(ENDS[i][1], false)
+      if c and c.real_connection_count > 0 then
+        local l, g = e.get_signals(ENDS[i][1]) or {}, {c = ENDS[i][2], out = OUT[ENDS[i][1]], id = c.network_id, l = {}}
+        table.sort(l, function(a, b) return math.abs(a.count) > math.abs(b.count) end)
+        for j = 1, math.min(#l, 80) do local q = l[j].signal; g.l[j] = {q.name, l[j].count, q.quality ~= "normal" and q.quality or "", q.type} end
+        g.n = #l; o[#o + 1] = g
+      end
+    end
+    return o
+  end
+  -- one building: what it does right now, what is inside, and the signals on its wires
+  command("lm_entity", function(q)
+    local s, x, y = q:match("^(%d+) (%S+) (%S+)$"); s, x, y = game.surfaces[tonumber(s)], tonumber(x), tonumber(y)
+    local e
+    if s and game.forces.player.is_chunk_charted(s, {math.floor(x / 32), math.floor(y / 32)}) then
+      for _, c in pairs(s.find_entities_filtered{area = {{x - .1, y - .1}, {x + .1, y + .1}}}) do
+        if not SKIP[c.type] and math.abs(c.position.x - x) < .1 and math.abs(c.position.y - y) < .1 and (not e or c.type ~= "resource") then e = c end
+      end
+    end
+    if not e then reply{gone = true}; return end
+    local ty = e.type; local o = {n = e.name, t = ty, x = r2(e.position.x), y = r2(e.position.y)}
+    if ty == "entity-ghost" then o.ghost, o.n = true, e.ghost_name; reply(o); return end
+    if ty == "resource" then o.amount = e.amount; reply(o); return end
+    local get = function(k) return try(function() return e[k] end) end
+    o.st = e.status and STATUS[e.status]; o.health = e.is_entity_with_health and r2(e.get_health_ratio() or 1) or nil
+    o.q = e.quality.name ~= "normal" and e.quality.name or nil
+    local u = get("last_user"); o.by = u and u.name or nil
+    if ty == "assembling-machine" or ty == "furnace" or ty == "rocket-silo" then
+      local r = plain(e.get_recipe()); if not r and ty == "furnace" then r = plain(e.previous_recipe) end
+      o.recipe, o.done, o.made, o.speed = r, r2(e.crafting_progress or 0), e.products_finished, r2(e.crafting_speed or 0)
+    end
+    if ty == "mining-drill" then local t = e.mining_target; if t and t.valid then o.mines, o.left = t.name, try(function() return t.amount end) end end
+    for _, k in pairs{"speed_bonus", "productivity_bonus", "consumption_bonus", "pollution_bonus"} do local v = get(k); if v and math.abs(v) > .001 then o[k] = r2(v) end end
+    local full = get("electric_buffer_size"); if full and full > 0 then o.energy = r2(math.min(1, e.energy / full)); if ty == "accumulator" then o.stored = e.energy end end
+    o.heat = get("temperature"); o.heat = o.heat and r2(o.heat)
+    if ty:sub(-6) == "turret" then o.kills, o.damage = get("kills"), get("damage_dealt"); o.damage = o.damage and math.floor(o.damage) end
+    o.inv = {}
+    for i = 1, try(function() return e.get_max_inventory_index() end) or 0 do
+      local inv = e.get_inventory(i)
+      if inv and #inv > 0 then o.inv[#o.inv + 1] = {try(function() return e.get_inventory_name(i) end) or "", contents(inv, 60), #inv} end
+    end
+    o.fluids = {}
+    for i = 1, try(function() return e.fluids_count end) or 0 do
+      local f = e.get_fluid(i); if f then o.fluids[#o.fluids + 1] = {f.name, math.floor(f.amount * 10) / 10, math.floor(e.get_fluid_capacity(i) or 0), math.floor(f.temperature or 0)} end
+    end
+    o.signals = try(signals, e)
+    local n = get("logistic_network") or try(function() return e.logistic_cell.logistic_network end); o.net = n and n.valid and n.network_id or nil
+    reply(o)
+  end)
+  command("lm_nets", function(q)
+    local s, out = game.surfaces[tonumber(q)], {}
+    for _, n in pairs(s and game.forces.player.logistic_networks[s.name] or {}) do
+      local c = n.cells[1]; local at = c and c.owner.valid and c.owner.position
+      if at and not c.mobile then out[#out + 1] = {i = n.network_id, name = n.custom_name, cells = #n.cells, l = {n.available_logistic_robots, n.all_logistic_robots}, c = {n.available_construction_robots, n.all_construction_robots}, x = r2(at.x), y = r2(at.y)} end
+      if #out >= 100 then break end
+    end
+    reply(out)
+  end)
+  command("lm_net", function(q)
+    local s, id = q:match("^(%d+) (%d+)$"); s, id = game.surfaces[tonumber(s)], tonumber(id)
+    for _, n in pairs(s and game.forces.player.logistic_networks[s.name] or {}) do if n.network_id == id then
+      local l, o = n.get_contents(), {}; table.sort(l, function(a, b) return a.count > b.count or a.count == b.count and a.name < b.name end)
+      for i = 1, math.min(#l, 300) do o[i] = {l[i].name, l[i].count, l[i].quality ~= "normal" and l[i].quality or nil} end
+      reply{i = id, name = n.custom_name, cells = #n.cells, l = {n.available_logistic_robots, n.all_logistic_robots}, c = {n.available_construction_robots, n.all_construction_robots}, items = o, kinds = #l,
+        points = {#n.provider_points, #n.storage_points, #n.requester_points}}
+      return
+    end end
+    reply{gone = true}
+  end)
+  -- the alerts of whoever is playing, as the game shows them at the bottom right
+  local ALERT = {}; for k, v in pairs(defines.alert_type) do ALERT[v] = k end
+  command("lm_alerts", function()
+    local p, out, sum = game.connected_players[1], {}, {}
+    if p then for si, types in pairs(p.get_alerts{}) do for ty, l in pairs(types) do
+      local k = ALERT[ty]; sum[k] = (sum[k] or 0) + #l
+      for i, a in pairs(l) do
+        if i > 25 or #out >= 150 then break end
+        local at, n = a.position, a.prototype and a.prototype.name
+        if a.target and a.target.valid then at, n = a.target.position, a.target.name end
+        out[#out + 1] = {k, si, at and r2(at.x) or false, at and r2(at.y) or false, n or "", math.floor((game.tick - a.tick) / 60)}
+      end
+    end end end
+    reply{sum = sum, list = out}
   end)
   command("lm_research", function()
     local f, out = game.forces.player, {queue = {}, progress = 0}
@@ -516,7 +748,8 @@ function M.add_commands()
     rcon.print(table.concat(out, "\n"))
   end)
   command("lm_dirty", function()
-    local out = {game.tick .. " " .. #game.connected_players}
+    local m = store()
+    local out = {game.tick .. " " .. #game.connected_players .. " " .. (m.rev or 0) .. " " .. (m.logged or 0)}
     for k, v in pairs(store().dirty) do out[#out + 1] = k .. ":" .. (v == 1 and 1 or 2) end      -- saves from an older version hold "true" here
     store().dirty = {}
     rcon.print(table.concat(out, ";"))
