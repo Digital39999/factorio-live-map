@@ -545,7 +545,6 @@ let nums = null, info = localStorage.info === '1'
 const ib = $('#info'); ib.onclick = () => { info = !info; localStorage.info = info ? '1' : '0'; board() }
 const big = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : String(Math.round(n))
 const span = s => s >= 86400 ? `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`
-const nice = n => (n[0].toUpperCase() + n.slice(1)).replace(/-\d+$/, '').replace(/-/g, ' ')
 function board() {
   ib.setAttribute('aria-pressed', info); const g = nums?.game, h = nums?.host, here = arr(g?.surfaces).find(s => s.i === surf), rows = [], own = []
   const add = (name, value, part, bad) => rows.push([name, value, part, bad])
@@ -557,7 +556,6 @@ function board() {
     if (g.rockets) add('Rockets', big(g.rockets))
   }
   if (h) { own.push(['Factorio CPU', h.cpu + '%', h.cpu / 100, h.cpu > 95], ['Factorio memory', `${(h.mem / 2 ** 30).toFixed(1)} GB`]) }
-  if (g?.research) own.push(['Research', `${nice(g.research)}${g.level > 1 ? ' ' + g.level : ''} · ${Math.round(g.progress * 100)}%`, g.progress])
   const pill = ([n, v, p, bad]) => { const e = document.createElement('div'), a = document.createElement('span'), b = document.createElement('b'); a.textContent = n; b.textContent = v; e.append(a, b); if (p !== undefined) { e.className = 'bar'; e.style.setProperty('--p', Math.min(1, Math.max(0, p))) } if (bad) e.classList.add('bad'); return e }
   $('#stats').replaceChildren(...(info ? rows : []).map(pill)); $('#host').replaceChildren(...(info ? own : []).map(pill))
 }
