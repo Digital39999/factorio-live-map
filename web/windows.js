@@ -1,8 +1,9 @@
 // The game's own windows on the map: electric network, technologies, trains, space platforms; and the coloured map overlays.
 // Everything is drawn with the skin, fonts, icons and wording taken from the game by tools/build_gui.py.
 export async function start(M) {
-  const {S, SPRITES, cam, cv} = M, r = await fetch(SPRITES + 'gui.json'); if (!r.ok) return null
-  const G = await r.json(), D = document, arr = v => Array.isArray(v) ? v : [], T = (s, k) => G.words[s]?.[k] ?? k
+  const {S, SPRITES, cam, cv} = M, load = async o => { const r = await fetch(SPRITES + 'gui.json', o); if (!r.ok) throw 0; const g = await r.json(); if (!g.skin?.sidemenutrainicon) throw 0; return g }
+  const G = await load().catch(() => load({cache: 'reload'})).catch(() => null); if (!G) return null      // a bad copy in the browser is fetched again
+  const D = document, arr = v => Array.isArray(v) ? v : [], T = (s, k) => G.words[s]?.[k] ?? k
   for (const k in G.skin) D.documentElement.style.setProperty('--g-' + k, `url(${G.skin[k]})`)
   for (const [f, w] of [['regular', 400], ['semibold', 600], ['bold', 700]]) { const q = new FontFace('Titillium', `url(${SPRITES}${f}.ttf)`, {weight: w}); D.fonts.add(q); q.load().catch(() => {}) }
   const h = (tag, cls, ...kids) => { const e = D.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k !== null && k !== undefined && k !== false)); return e }

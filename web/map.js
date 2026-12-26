@@ -277,6 +277,10 @@ let extras = true      // the server can switch this off with EXTRAS=off
 let altOn = localStorage.alt === '1'; const alts = new Map(), ab = $('#alt')
 function setAlt(v) { altOn = v; localStorage.alt = v ? '1' : '0'; ab.setAttribute('aria-pressed', v) }
 ab.onclick = () => setAlt(!altOn); setAlt(altOn)
+// the game's own map view: one flat colour per tile once zoomed out. Off unless somebody wants it
+const FLATZ = 6, fb = $('#flat'); let flatOn = localStorage.flat === '1'
+function setFlat(v) { flatOn = v; localStorage.flat = v ? '1' : '0'; fb.setAttribute('aria-pressed', v) }
+fb.onclick = () => setFlat(!flatOn); setFlat(flatOn)
 // Alt alone switches it. Alt+Tab and other shortcuts do not, so it counts when the key is let go
 let alone = false
 addEventListener('keydown', e => { if (e.key !== 'Alt') alone = false; else { e.preventDefault(); if (!e.repeat) alone = true } })
@@ -571,18 +575,19 @@ function frame(now) {
   const Z = cam.z * R, X0 = cam.x - W / 2 / Z, Y0 = cam.y - H / 2 / Z, X1 = cam.x + W / 2 / Z, Y1 = cam.y + H / 2 / Z
   const PX = Math.round(X0 * Z), PY = Math.round(Y0 * Z), sx = x => x * Z - PX, sy = y => y * Z - PY
   gl.uniform2f(u.scr, W, H); gl.uniform1f(u.zoom, Z)
+  const flat = flatOn && cam.z < FLATZ
   // map colours, always underneath
   const RS = REG * 32
   for (let ry = Math.floor(Y0 / RS); ry <= Math.floor(Y1 / RS); ry++) for (let rx = Math.floor(X0 / RS); rx <= Math.floor(X1 / RS); rx++) {
     const r = regions.get(K(rx, ry)); if (!r) continue
     const url = `/region/${surf}/${rx}/${ry}?v=${r.v}`, t = texture(url, 9)
-    if (near(cam.z) ? under(rx, ry) : picture(rx, ry, r, Z > 1.4 ? 2048 : 512)) continue
+    if (!flat && (near(cam.z) ? under(rx, ry) : picture(rx, ry, r, Z > 1.4 ? 2048 : 512))) continue
     if (t.ready && r.url !== url) { const o = tex.get(r.url); if (o?.ready) gl.deleteTexture(o.o); tex.delete(r.url); r.url = url }
     const q = tex.get(r.url); if (!q?.ready) continue
     ol.clear(); ol.add(0, 0, RS, RS, 0, 0, S.page, S.page, 1, 1, 1, 1, 0); upload(over, ol, gl.STREAM_DRAW)
-    gl.uniform2f(u.org, sx(rx * RS), sy(ry * RS)); gl.uniform1f(u.tex, S.page); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, q.o); bindAt(over, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1)
+    gl.uniform2f(u.org, sx(rx * RS), sy(ry * RS)); gl.uniform1f(u.tex, S.page); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, q.o); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, flat ? gl.NEAREST : gl.LINEAR); bindAt(over, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 1)
   }
-  const close = near(cam.z); closeUp = Z > 40
+  const close = near(cam.z) && !flat; closeUp = Z > 40
   for (const t = performance.now(); uploads.length && performance.now() - t < 3;) uploads.shift()()
   dl.forEach(l => l.clear()); deadline = performance.now() + 9
   if (close) {
@@ -631,7 +636,7 @@ function frame(now) {
   if (chunks.size > KEEP) for (const [k, c] of chunks) if (now - c.used > 5000 && !c.busy) { drop(c); chunks.delete(k) }
   fill(close)
   labels()
-  ab.classList.toggle('far', altOn && cam.z < ALTZ)
+  ab.classList.toggle('far', altOn && cam.z < ALTZ); fb.classList.toggle('far', flatOn && !flat)
   people(on('players') ? st.players : [])
   const me = [surf, Math.floor(cam.x / 32), Math.floor(cam.y / 32), cam.z >= 6 && Math.round(cam.z / 3), flags(), JSON.stringify(X?.wants() ?? [])].join(); if (me !== sent && sock?.readyState === 1) { sent = me; tell() }
 }

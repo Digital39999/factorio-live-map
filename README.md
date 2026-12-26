@@ -25,6 +25,7 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 | **The game's own windows** | Production, kills, electric network, technologies, trains, space platforms and what every robot network holds, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
 | **Search** | `Ctrl` + `F` finds buildings, items, players, stations and technologies, and marks where things stand, are made or are stored. |
 | **Alerts and events** | The game's alerts on the map, and a list of losses, research, rockets and who came or left. |
+| **Map view** | Prefer the game's flat map colours when zoomed out? Press Map. Off by default. |
 | **Map overlays** | Pollution, turret coverage and logistic networks. |
 | **Names** | Map tags and train stations. |
 | **Numbers** | Play time, evolution, kills, pollution, the game's speed (so you can see lag), the CPU and memory of Factorio and of the map, and the share of the game's time the map takes. Off until you press Stats. |
@@ -118,6 +119,6 @@ More in [docs/technical.md](docs/technical.md).
 
 ## License
 
-[GPL-3.0](LICENSE). It covers the code. The game's graphics, also where they appear in the pictures above, belong to Wube Software.
+[GPL-3.0](LICENSE). It covers the code. The game's graphics, also where they appear in the pictures above, belong to Wube Software. The icons on the Map, Alt and Stats buttons are from [Lucide](https://lucide.dev) (ISC license).
 
 This is a fan project, not made or supported by Wube Software.

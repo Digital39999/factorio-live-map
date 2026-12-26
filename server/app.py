@@ -1,5 +1,5 @@
 """Live map server: asks Factorio what changed over RCON and pushes it to browsers.  Run: python server/app.py"""
-import asyncio, collections, contextvars, glob, heapq, gzip, io, json, os, re, sqlite3, sys, time
+import asyncio, collections, contextvars, glob, hashlib, heapq, gzip, io, json, os, re, sqlite3, sys, time
 import numpy as np
 import psutil
 from aiohttp import web, WSMsgType
@@ -533,9 +533,16 @@ async def region(rq):
     b = rq.app[W].region(*[int(rq.match_info[k]) for k in 'sxy'])
     if not b: raise web.HTTPNotFound()
     return web.Response(body=b, content_type='image/png', headers={'Cache-Control': 'max-age=86400'})
-def stamp(folder): return format(max((os.stat(f).st_mtime_ns for f in glob.glob(f'{ROOT}/{folder}/*')), default=0) // 10**6, 'x')
+STAMPS = {}
+def stamp(folder):      # made from the files themselves, so a changed file always gets a new address
+    now = sorted((f, os.stat(f).st_mtime_ns, os.stat(f).st_size) for f in glob.glob(f'{ROOT}/{folder}/*') if os.path.isfile(f))
+    if STAMPS.get(folder, (None,))[0] != now:
+        q = hashlib.sha256()
+        for f, *_ in now: q.update(os.path.basename(f).encode()); q.update(open(f, 'rb').read())
+        STAMPS[folder] = now, q.hexdigest()[:14]
+    return STAMPS[folder][1]
 async def index(rq):     # the addresses change with the files, because some proxies keep them for hours whatever they are told
-    page = open(ROOT + '/web/index.html', encoding='utf8').read().replace('{web}', stamp('web')).replace('{sprites}', stamp('cache/sprites'))
+    page = open(ROOT + '/web/index.html', encoding='utf8').read().replace('{web}', await asyncio.to_thread(stamp, 'web')).replace('{sprites}', await asyncio.to_thread(stamp, 'cache/sprites'))
     return web.Response(text=page, content_type='text/html', headers={'Cache-Control': 'no-cache'})
 async def sprite(rq):
     f = f"{ROOT}/cache/sprites/{rq.match_info['f']}"
@@ -547,7 +554,8 @@ async def life(app):
     await asyncio.gather(*ts, return_exceptions=True)
 @web.middleware
 async def fresh(rq, handler):
-    r = await handler(rq)
+    try: r = await handler(rq)
+    except web.HTTPException as e: e.headers['Cache-Control'] = 'no-store'; raise      # or Cloudflare keeps "not found" for hours, and so does the browser
     if rq.path.startswith(('/web/', '/sprites/')): r.headers['Cache-Control'] = 'max-age=604800' if rq.path[1] == 's' and r.status in (200, 206) else 'no-cache'
     return r
 async def make():

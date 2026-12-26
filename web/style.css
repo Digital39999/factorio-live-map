@@ -11,7 +11,7 @@ button:hover{background:#ffffff14}button:focus-visible{outline:2px solid #8ab4ff
 #players button{background:#15171bdd;display:flex;align-items:center;gap:8px;padding:7px 11px}#players button::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--c)}
 #players button.on{background:#e9eaec;color:#111}#players .afk{opacity:.55}#worlds button.on{background:#e9eaec;color:#111}
 #corner{position:fixed;right:14px;top:14px;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}#corner>*{pointer-events:auto}#tools{display:flex;gap:6px}#tools button{background:#15171bdd;color:#9a9ea6}#tools button[aria-pressed=true]{color:#e9eaec}
-#tools button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;background:#555a63}#tools button[aria-pressed=true]::before{background:#f2a33a}
+#tools button{display:inline-flex;align-items:center}#tools svg{width:16px;height:16px;margin-right:7px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}#tools button[aria-pressed=true] svg{color:#f2a33a}
 #signs{position:fixed;inset:0;pointer-events:none;overflow:hidden}#signs span{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;padding:2px 7px;border-radius:5px;background:#15171bcc}#signs span[hidden]{display:none}#signs .stop{background:none;text-shadow:0 1px 2px #000,0 0 4px #000}
 .stats{position:fixed;bottom:16px;display:flex;flex-direction:column;gap:5px;pointer-events:none}#stats{left:14px;align-items:flex-start}#host{right:14px;align-items:flex-end}
 .stats div{position:relative;overflow:hidden;display:flex;gap:9px;padding:7px 11px;border-radius:9px;background:#15171bdd;font-variant-numeric:tabular-nums}.stats span{color:#9a9ea6}.stats b{font-weight:600}
@@ -20,7 +20,7 @@ button:hover{background:#ffffff14}button:focus-visible{outline:2px solid #8ab4ff
 @media(max-width:640px){#players{top:116px;right:170px;flex-wrap:nowrap;overflow-x:auto}#note{top:158px!important}}
 #note{position:fixed;right:14px;top:58px;padding:8px 12px;border-radius:9px;background:#6b2320;display:none}#note.on{display:block}
 
-#alt.far::after{content:" · zoom in"}body.plain .extra{display:none}
+#alt.far::after{content:"· zoom in";margin-left:.3em}#flat.far::after{content:"· zoom out";margin-left:.3em}body.plain .extra{display:none}
 
 /* windows in the game's own skin; every picture comes from the game files on this computer (tools/build_gui.py) */
 .g-win,.g-side{font:400 14px/1.35 Titillium,system-ui,sans-serif;color:#fff}.g-win *{letter-spacing:0}
