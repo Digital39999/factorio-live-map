@@ -299,7 +299,8 @@ function M.add_commands()
     local f = game.forces.player
     for _, s in pairs(game.surfaces) do if not f.get_surface_hidden(s) then
       local pf = try(function() return s.platform end)
-      out[#out + 1] = {i = s.index, name = s.name, seed = s.map_gen_settings.seed, planet = s.planet and s.planet.name or nil, platform = pf and pf.name or nil, at = pf and pf.space_location and pf.space_location.name or nil}
+      out[#out + 1] = {i = s.index, name = s.name, seed = s.map_gen_settings.seed, planet = s.planet and s.planet.name or nil, platform = pf and pf.name or nil, at = pf and pf.space_location and pf.space_location.name or nil,
+        from = pf and pf.space_connection and pf.space_connection.from.name or nil, to = pf and pf.space_connection and pf.space_connection.to.name or nil}
     end end
     reply(out)
   end)

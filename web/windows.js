@@ -31,7 +31,7 @@ export async function start(M) {
   function si(v, unit = '', digits = 1) { let i = 0; while (Math.abs(v) >= 999.5 && i < 6) { v /= 1000; i++ } return `${v >= 100 || !i && v % 1 < .05 || !v ? Math.round(v) : v.toFixed(digits)}${unit ? ' ' : ''}${UN[i]}${unit}` }
   const count = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.floor(n / 1e3) + 'k' : n >= 1e3 ? (Math.floor(n / 100) / 10) + 'k' : String(n)
   // whatever shows an item, building, recipe, fluid or technology can be pointed at
-  const tips = new WeakMap(), hint = (e, n, kind) => { tips.set(e, [n, kind]); return e }
+  const tips = new WeakMap(), hint = (e, n, kind) => { tips.set(e, [n, kind]); e.classList.add('g-tap'); return e }
   const slot = (n, c, kind) => { const e = h('div', 'g-slot', pic(find(n, kind), 32), c !== undefined && h('b', '', count(c))); return hint(e, n, kind) }
   const slots = (l, rows = 1, kind) => { const n = Math.max(rows * 10, Math.ceil(l.length / 10) * 10), e = h('div', 'g-slots'); e.style.height = Math.min(n / 10, 12) * 40 + 'px'; if (n <= 120) e.style.overflow = 'hidden'; e.append(...l.map(q => slot(q[0], q[1], kind ?? q[3]))); return e }
   const light = c => { const e = h('i', 'g-light'); e.style.backgroundImage = `var(--g-status${c})`; return e }
@@ -43,15 +43,16 @@ export async function start(M) {
 
   // ---- windows ----
   const open = new Map(), data = new Map(), after = []; let top = 20, off = false
+  const lists = () => { const q = innerWidth > 1000 && D.querySelector('#worlds').getBoundingClientRect(); return q && q.width > 100 ? q.right + 8 : 0 }      // windows keep clear of the lists on the left
   function win(id, title, width, height, draw, wants, side) {
     if (open.has(id)) { const w = open.get(id); w.el.style.zIndex = ++top; return w }
     const w = {id, el: h('div', 'g-win'), body: h('div', 'g-body'), wants, draw}
     const head = h('div', 'g-head', w.title = h('b', '', title), h('i', 'spin'), h('i', 'g-drag'), btn('g-x', () => close(id))); head.lastChild.setAttribute('aria-label', 'Close')
     w.el.append(head, w.body); w.el.style.width = width + 'px'; w.el.style.zIndex = ++top; D.body.append(w.el); w.el.onpointerdown = () => { w.el.style.zIndex = ++top }
     w.fit = () => {
-      const small = innerWidth < 700, z = small ? Math.max(.62, Math.min(1, innerWidth / Math.min(width, 560))) : Math.min(1, (innerWidth - 24) / width, (innerHeight - 24) / height); w.z = z; w.el.classList.toggle('small', small); w.el.style.zoom = z
+      const small = innerWidth < 700, z = small ? Math.max(.62, Math.min(1, innerWidth / Math.min(width, 560))) : Math.min(1, (innerWidth - 24 - lists()) / width, (innerHeight - 24) / height); w.z = z; w.el.classList.toggle('small', small); w.el.style.zoom = z
       w.el.style.width = small ? innerWidth / z + 'px' : width + 'px'; w.el.style.maxHeight = (small ? innerHeight * .8 : innerHeight - 12) / z + 'px'
-      const W = small ? innerWidth : width * z, H = Math.min(innerHeight - 12, w.el.offsetHeight * z || height * z); w.x = small ? 0 : side ? 14 : (innerWidth - W) / 2; w.y = small ? innerHeight - Math.min(H, innerHeight * .8) : side ? Math.max(8, Math.min(60, innerHeight - H - 8)) : Math.max(6, (innerHeight - H) / 2); w.put()
+      const W = small ? innerWidth : width * z, H = Math.min(innerHeight - 12, w.el.offsetHeight * z || height * z); w.x = small ? 0 : side ? lists() || 14 : Math.max((innerWidth - W) / 2, lists() && lists() + 4); w.y = small ? innerHeight - Math.min(H, innerHeight * .8) : side ? Math.max(8, Math.min(60, innerHeight - H - 8)) : Math.max(6, (innerHeight - H) / 2); w.put()
     }
     w.settle = () => { if (!w.moved && (w.el.classList.contains('small') || w.y + w.el.offsetHeight * w.z > innerHeight - 4)) w.fit() }      // it grew when its numbers came in
     w.put = () => { w.el.style.left = w.x / w.z + 'px'; w.el.style.top = w.y / w.z + 'px' }
@@ -189,31 +190,60 @@ export async function start(M) {
     w.body.replaceChildren(h('div', 'g-cols hub', ...cols))
   }
 
-  // ---- the space map: planets on their orbits, the routes between them and every platform. Uses the platform list, nothing more is asked ----
+  // ---- the box beside the mouse, for the space map and the lists of planets and platforms ----
+  const beside = h('div', 'g-beside'); beside.hidden = true; D.body.append(beside); let tell = null, peek = false, evo = []
+  const place = e => { const r = beside.getBoundingClientRect(); beside.style.left = Math.max(8, e.clientX + 18 + r.width > innerWidth - 8 ? e.clientX - r.width - 14 : e.clientX + 18) + 'px'; beside.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, e.clientY + 16)) + 'px' }
+  function retell() { if (!tell) return; const l = tell.what(); beside.hidden = !l; if (!l) return; beside.replaceChildren(...l.filter(Boolean)); place(tell.at) }
+  function pointed(e, what, live) {      // shows what() while the mouse is on e
+    e.addEventListener('pointerenter', q => { if (q.pointerType === 'touch') return; learn(); peek = !!live; tell = {what, at: q, e}; retell() }); e.addEventListener('pointermove', q => { if (tell?.e === e) { tell.at = q; place(q) } }); e.addEventListener('pointerleave', () => { if (tell?.e === e) hush() }); return e
+  }
+  const hush = () => { tell = null; peek = false; beside.hidden = true }, topic = (...t) => h('div', 'g-topic', ...t), fact = (a, ...b) => h('div', '', h('b', '', a + ': '), ...b), small = n => pic(find(n, 'planet'), 20)
+  function planetBox(n) {
+    const p = facts?.p?.[n]; if (!p) return [topic(name(n, 'p')), facts ? null : wait()]; const l = arr(p.rows).map(r => fact(...r)), last = p.rows.at(-1)?.[0] === 'Solar power in space' ? l.pop() : null, s = M.worlds().find(q => q.planet === n), v = evo.find(q => q.i === s?.i)?.evo
+    return [topic(name(n, 'p')), p.d && h('div', 'g-story', plain(p.d)), h('div', 'g-lines', ...l, v !== undefined && fact('Evolution factor', (v / 100).toFixed(4)), p.has?.length ? fact('Contains', h('div', 'g-line g-tight', ...p.has.map(m => m.startsWith('f:') ? find(m.slice(2), 'fluid') : find(m, 'entity')).filter(Boolean).map(q => pic(q, 28)))) : '', last)]
+  }
+  const km = v => Math.round(v).toLocaleString('en').replace(/,/g, ' ') + ' km', fleet = () => arr(wins(['platforms']))
+  function shipBox(p) {
+    if (!p) return [wait()]; const long = p.long || 0
+    return [topic(rich(p.name)), h('div', 'g-lines', p.to ? h('div', 'g-line', small(p.from), name(p.from, 'p') + ' – ', small(p.to), name(p.to, 'p')) : p.at ? h('div', 'g-line', small(p.at), say('gui-space-platforms', 'stopped-at', name(p.at, 'p'))) : '', p.to ? bar(km(long * (p.far ?? 0)), p.far, 'rgb(0,240,0)') : '', fact('Speed', `${(p.speed ?? 0).toFixed(2)} km/s`), fact('Mass', `${q3(p.mass)} tons`), p.paused ? fact('Status', 'Paused') : '', fact('Damage taken', String(p.damage ?? 0)))]
+  }
+
+  // ---- the space map, as the game draws it: true distances, curved routes, every platform. Uses the platform list, nothing more is asked ----
   function space() {
-    const P = G.space ?? {at: {}, ways: []}, w = win('space', 'Space map', 1240, 720, drawSpace, () => [['platforms']]); if (w.stage) return; w.watch = 'platform'
-    const stage = w.stage = h('div', 'g-space'), sv = D.createElementNS(NS, 'svg'), put = t => { const e = D.createElementNS(NS, t); sv.append(e); return e }, v = w.v = {x: 6, y: 0, k: 7}; w.body.replaceChildren(h('div', 'g-deep', stage)); stage.append(sv)
-    const spot = w.spot = n => { const [d, o] = P.at[n], a = o * 2 * Math.PI; return [d * Math.sin(a), -d * Math.cos(a)] }
-    const orbits = Object.entries(P.at).filter(([, q]) => q[3]).map(([, q]) => [put('circle'), q[0]]), ways = w.ways = P.ways.filter(q => P.at[q[0]] && P.at[q[1]]).map(q => [put('line'), ...q])
-    const at = n => M.worlds().find(s => s.planet === n || !s.planet && s.name === n), body = (n, size, called) => { const e = btn('g-body1', () => { const s = at(n); if (s && !w.dragged) { M.go(s.i, 0, 0); close('space') } }, pic(G.icons['s:' + n], size), called && h('b', '', called)); stage.append(e); return e }
-    const star = G.icons['s:star'] && body('star', 96), all = Object.keys(P.at).map(n => [hint(body(n, 40 + 26 * P.at[n][2], name(n, 'p')), n, 'planet'), n]); if (star) star.disabled = true; w.ships = h('div'); stage.append(w.ships)
-    w.place = () => { const W = stage.clientWidth, H = stage.clientHeight, X = x => W / 2 + (x - v.x) * v.k, Y = y => H / 2 + (y - v.y) * v.k, z = Math.max(.35, Math.min(2.4, v.k / 7)); w.X = X; w.Y = Y
+    const P = G.space ?? {at: {}, ways: []}, w = win('space', 'Space map', 1240, 720, drawSpace, () => [['platforms'], ['techs']]); if (w.stage) return; w.watch = 'platform'; w.gone = hush
+    const stage = w.stage = h('div', 'g-space'), sv = D.createElementNS(NS, 'svg'), put = (t, cls) => { const e = D.createElementNS(NS, t); if (cls) e.setAttribute('class', cls); sv.append(e); return e }, v = w.v = {x: 26, y: 0, k: 14}; w.body.replaceChildren(h('div', 'g-deep', stage)); stage.append(sv)
+    const polar = (d, o) => { const a = o * 2 * Math.PI; return [d * Math.sin(a), -d * Math.cos(a)] }
+    w.along = (a, b, f) => { const [p, q] = [P.at[a], P.at[b]]; let t = q[1] - p[1]; t -= Math.round(t); return polar(p[0] + (q[0] - p[0]) * f, p[1] + t * f) }      // routes bend around the star
+    const orbits = Object.values(P.at).filter(q => q[3]).map(q => [put('circle'), q[0]]), at = n => M.worlds().find(s => s.planet === n), away = s => { if (s && !w.dragged) { M.go(s, 0, 0); close('space') } }
+    const star = G.icons['s:star'] && pic(G.icons['s:star'], 256); if (star) { star.classList.add('g-star'); stage.append(star) }
+    w.ways = P.ways.filter(q => P.at[q[0]] && P.at[q[1]]).map(([a, b, long]) => { const line = put('path', 'way'), wide = put('path', 'wide'); wide.onpointerenter = () => line.classList.add('hot'); wide.onpointerleave = () => line.classList.remove('hot'); pointed(wide, () => [topic('Space route from ', small(a), name(a, 'p') + ' to ', small(b), name(b, 'p')), h('div', 'g-lines', fact('Length', km(long)))]); return [line, a, b, wide] })
+    w.balls = Object.keys(P.at).map(n => { const e = pointed(btn('g-ball', () => away(at(n)?.i), pic(G.icons['s:' + n], 128)), () => planetBox(n)), t = h('span', 'g-called', name(n, 'p')); e.setAttribute('aria-label', name(n, 'p')); stage.append(e, t); return [e, n, t] }); w.ships = h('div'); stage.append(w.ships)
+    w.place = () => { const W = stage.clientWidth, H = stage.clientHeight, X = x => W / 2 + (x - v.x) * v.k, Y = y => H / 2 + (y - v.y) * v.k, ring = n => Math.max(9, .72 * P.at[n][2] * v.k)
       for (const [e, r] of orbits) { e.setAttribute('cx', X(0)); e.setAttribute('cy', Y(0)); e.setAttribute('r', r * v.k) }
-      for (const [e, a, b] of ways) { const [p, q] = [spot(a), spot(b)]; e.setAttribute('x1', X(p[0])); e.setAttribute('y1', Y(p[1])); e.setAttribute('x2', X(q[0])); e.setAttribute('y2', Y(q[1])) }
-      for (const [e, n] of [...star ? [[star]] : [], ...all]) { const [x, y] = n ? spot(n) : [0, 0]; e.style.left = X(x) + 'px'; e.style.top = Y(y) + 'px'; e.firstChild.style.zoom = z }
-      for (const e of w.ships.children) { e.style.left = X(e.at[0]) + (e.at[2] ? e.at[2] * z + 34 : 0) + 'px'; e.style.top = Y(e.at[1]) + (e.at[3] ?? 0) + 'px' } }
-    let grab = null; stage.onpointerdown = e => { grab = [e.clientX, e.clientY]; w.dragged = false }; stage.onpointerup = stage.onpointerleave = () => { grab = null }
-    stage.onpointermove = e => { if (!grab) return; const dx = e.clientX - grab[0], dy = e.clientY - grab[1]; if (!w.dragged && Math.hypot(dx, dy) < 5) return; w.dragged = true; v.x -= dx / v.k / w.z; v.y -= dy / v.k / w.z; grab = [e.clientX, e.clientY]; w.place() }
-    stage.onwheel = e => { e.preventDefault(); const r = stage.getBoundingClientRect(), mx = (e.clientX - r.left) / w.z - stage.clientWidth / 2, my = (e.clientY - r.top) / w.z - stage.clientHeight / 2, k = Math.max(2, Math.min(60, v.k * Math.exp(-e.deltaY * .0015))); v.x += mx / v.k - mx / k; v.y += my / v.k - my / k; v.k = k; w.place() }
-    v.k = Math.min(stage.clientWidth / 72, stage.clientHeight / 44); v.x = 24; drawSpace(w)
+      if (star) { star.style.zoom = v.k * 7.5 / 256 / .93; star.style.left = X(0) / star.style.zoom + 'px'; star.style.top = Y(0) / star.style.zoom + 'px' }
+      for (const [e, a, b, wide] of w.ways) { const s = Math.hypot(...[0, 1].map(i => w.along(a, b, 1)[i] - w.along(a, b, 0)[i])) * v.k, p = Math.min(.45, ring(a) / s), q = 1 - Math.min(.45, ring(b) / s), d = 'M' + Array.from({length: 25}, (_, i) => { const t = w.along(a, b, p + (q - p) * i / 24); return `${X(t[0]).toFixed(1)} ${Y(t[1]).toFixed(1)}` }).join('L'); e.setAttribute('d', d); wide.setAttribute('d', d) }
+      for (const [e, n, t] of w.balls) { const [x, y] = polar(P.at[n][0], P.at[n][1]), r = ring(n), a = (P.at[n][4] ?? .25) * 2 * Math.PI; e.style.width = e.style.height = 2 * r + 'px'; e.style.left = X(x) + 'px'; e.style.top = Y(y) + 'px'; e.firstChild.style.zoom = r * 1.36 / 128; t.style.left = X(x) + Math.sin(a) * (r + 7) + (w.docked?.has(n) ? 13 : 0) + 'px'; t.style.top = Y(y) - Math.cos(a) * (r + 7) + 'px' }
+      for (const e of w.ships.children) { const q = e.spot, r = q.n ? ring(q.n) + 3 : 0, [x, y] = q.n ? polar(1, P.at[q.n][1]) : [0, 0]; e.style.left = X(q.x) + x * r + 'px'; e.style.top = Y(q.y) + y * r + 'px' } }
+    w.spot = n => polar(P.at[n][0], P.at[n][1]); const grab = new Map(); let from = 0
+    const zoomAt = (mx, my, k) => { k = Math.max(4, Math.min(90, k)); v.x += mx / v.k - mx / k; v.y += my / v.k - my / k; v.k = k; w.place() }, mid = (x, y) => { const r = stage.getBoundingClientRect(), z = r.width / stage.clientWidth || 1; return [(x - r.left) / z - stage.clientWidth / 2, (y - r.top) / z - stage.clientHeight / 2, z] }
+    stage.onpointerdown = e => { grab.set(e.pointerId, [e.clientX, e.clientY]); if (grab.size === 1) { w.dragged = false; from = 0 } }; stage.onpointerup = stage.onpointercancel = stage.onpointerleave = e => { grab.delete(e.pointerId); from = 0 }
+    stage.onpointermove = e => { const g = grab.get(e.pointerId); if (!g) return; const dx = e.clientX - g[0], dy = e.clientY - g[1]; if (!w.dragged && Math.hypot(dx, dy) < 5) return; w.dragged = true; hush(); grab.set(e.pointerId, [e.clientX, e.clientY])
+      if (grab.size === 2) { const [a, b] = [...grab.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), [mx, my] = mid((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); if (from) zoomAt(mx, my, v.k * d / from); from = d; return }
+      const z = mid(0, 0)[2]; v.x -= dx / v.k / z; v.y -= dy / v.k / z; w.place() }
+    stage.onwheel = e => { e.preventDefault(); const [mx, my] = mid(e.clientX, e.clientY); zoomAt(mx, my, v.k * Math.exp(-e.deltaY * .0015)) }
+    v.k = Math.min(stage.clientWidth / 62, stage.clientHeight / 44); drawSpace(w)
   }
   function drawSpace(w) {
-    if (!w.stage) return; const l = arr(wins(['platforms'])), lots = {}
-    for (const [e, a, b] of w.ways) e.setAttribute('class', l.some(p => p.to && (p.from === a && p.to === b || p.from === b && p.to === a)) ? 'on' : '')
-    w.ships.replaceChildren(...l.filter(p => G.space?.at[p.from ?? p.at ?? p.last]).map(p => {
-      const a = w.spot(p.from ?? p.at ?? p.last), b = p.to && G.space.at[p.to] ? w.spot(p.to) : null, f = p.far ?? 0, i = b ? 0 : (lots[p.at ?? p.last] = (lots[p.at ?? p.last] ?? 0) + 1), ship = h('i', 'g-ship' + (b ? ' go' : '')); if (b) ship.style.transform = `rotate(${Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI + 90}deg)`
-      const e = btn('g-body1', () => { if (!w.dragged && p.s) { M.go(p.s, 0, 0); M.near(10); close('space') } }, ship, h('b', '', rich(p.name)), h('span', 'g-far', b ? `${Math.round(f * 100)}% · ${p.speed} km/s` : '')); e.at = b ? [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] : [...a, 24 + 13 * G.space.at[p.from ?? p.at ?? p.last][2], (i - 1) * 40]; return e
-    })); w.place()
+    if (!w.stage) return; const l = fleet(), P = G.space?.at ?? {}, parked = new Map(), els = [], got = wins(['techs'])
+    const known = n => { if (!got || M.worlds().some(s => s.planet === n)) return true; const t = Object.keys(G.techs).filter(k => G.techs[k].fx.some(f => f[0] === 'unlock-space-location' && f[1] === n)); return !t.length ? n !== 'shattered-planet' : t.some(k => got[k]?.[0] === 2) }
+    for (const [e, n, t] of w.balls) { const k = !known(n); e.classList.toggle('unknown', k); t.classList.toggle('unknown', k) } for (const [e, a, b] of w.ways) e.classList.toggle('unknown', !known(a) || !known(b))
+    const away = p => { if (!w.dragged && p.s) { M.go(p.s, 0, 0); M.near(10); close('space') } }
+    for (const p of l) {
+      if (p.to && P[p.from] && P[p.to]) { const f = p.far ?? 0, [x, y] = w.along(p.from, p.to, f), [a, b] = [w.along(p.from, p.to, Math.max(0, f - .01)), w.along(p.from, p.to, Math.min(1, f + .01))], e = btn('g-ship go', () => away(p)); e.style.setProperty('--a', Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI + 90 + (p.speed < 0 ? 180 : 0) + 'deg'); e.spot = {x, y}; e.setAttribute('aria-label', p.name); els.push(pointed(e, () => shipBox(fleet().find(q => q.i === p.i)), true)) }
+      else { const n = p.at ?? p.last; if (P[n]) parked.set(n, [...parked.get(n) ?? [], p]) }
+    }
+    for (const [n, q] of parked) { const [x, y] = w.spot(n), e = btn('g-ship' + (q.length > 1 ? ' many' : ''), () => { if (w.dragged) return; if (q.length === 1) away(q[0]); else { close('space'); pid = q[0].i; platforms() } }); e.style.setProperty('--a', P[n][1] * 360 + 'deg'); e.spot = {x, y, n}; e.setAttribute('aria-label', q.map(p => p.name).join(', ')); els.push(pointed(e, () => q.length === 1 ? shipBox(fleet().find(p => p.i === q[0].i)) : [h('div', 'g-lines', ...q.map(p => h('div', '', rich(p.name))))])) }
+    w.docked = parked; const over = tell && [...w.ships.children].find(e => e === tell.e)?.getAttribute('aria-label'); w.ships.replaceChildren(...els); if (over) { const e = els.find(q => q.getAttribute('aria-label') === over); if (e) { tell.e = e; retell() } else hush() } w.place()
   }
 
   // ---- overlays: pollution, turret coverage, logistic networks ----
@@ -243,14 +273,14 @@ export async function start(M) {
     if (on.logistic) for (const [i, c, a] of [[1, G.construction, .13], [0, G.logistic, .16]]) for (const r of join(m.filter(q => G.ports[q[0]]).map(q => { const n = G.ports[q[0]][i]; return [q[1] - n, q[2] - n, q[1] + n, q[2] + n] }).filter(b => b[2] > b[0]))) rects.push([...r, ...f(c), a])
     if (on.turret) lines.push({seg: rings(m.filter(q => G.ranges[q[0]]).map(q => { const [r, n, w] = G.ranges[q[0]]; return {x: q[1], y: q[2], r, m: n, w, a: q[3] / 16 * 2 * Math.PI - Math.PI / 2} })), tone: [...f(G.turret), 1], thick: 1.6})
     if (hits.length) { for (const q of hits) rects.push([Math.floor(q[0] / 32) * 32, Math.floor(q[1] / 32) * 32, 32, 32, 1, .62, .1, .1]); lines.push({seg: hits.flatMap(q => frame(q[0] - 2.5, q[1] - 2.5, q[0] + 2.5, q[1] + 2.5)), tone: [1, .7, .15, 1], thick: 2}) }
-    if (picked && open.has('entity')) lines.push({seg: frame(...picked.box), tone: [1, .8, .2, 1], thick: 1.6})
+    if (picked?.box && !picked.move && open.has('entity')) lines.push({seg: frame(...picked.box), tone: [1, .8, .2, 1], thick: 1.6})
     if (path.length && open.has('train')) lines.push({seg: path, tone: [1, 1, 1, .9], thick: 1.8})
     return made = {at: surf, ver, v: `${surf}.${ver}`, rects, lines: lines.filter(l => l.seg.length)}
   }
 
-  // ---- the panel on the right, about whatever the mouse points at ----
-  let facts = null, asked = false, target = null, timer = 0, full = false; const tip = h('div', 'g-win g-tip'); tip.id = 'tip'; tip.hidden = true; D.body.append(tip)
-  const learn = async () => { if (asked) return; asked = true; try { const r = await fetch(SPRITES + 'about.json'); if (!r.ok) throw 0; facts = await r.json() } catch { facts = {i: {}, e: {}, r: {}, f: {}, p: {}} } paint() }
+  // ---- what never changes about a thing: shown in the panel on the left, together with what the game says right now ----
+  let facts = null, asked = false
+  const learn = async () => { if (asked) return; asked = true; try { const r = await fetch(SPRITES + 'about.json'); if (!r.ok) throw 0; facts = await r.json() } catch { facts = {i: {}, e: {}, r: {}, f: {}, p: {}} } const w = open.get('entity'); if (w) { w.draw(w); w.fit() } }
   setTimeout(learn, 4000)
   const much = a => Array.isArray(a) ? `${a[0]}–${a[1]}` : q3(a), good = (n, a, k, p) => h('div', 'g-line g-good', pic(find(n, k === 'f' ? 'fluid' : undefined), 24), h('b', '', `${much(a)} ×`), h('span', '', `${name(n, k)}${p < 1 ? ` (${+(p * 100).toFixed(2)}%)` : ''}`))
   function recipe(n) {
@@ -268,37 +298,27 @@ export async function start(M) {
     const more = o => [...arr(o?.sec).flatMap(([t, l]) => [h('b', 'g-h2', t), ...rows(l)]), ...(o?.ammo?.length ? [h('b', 'g-h2', 'Ammunition'), h('div', 'g-line g-tight', ...o.ammo.map(m => pic(find(m), 28)))] : []), ...(o?.gives ? [h('b', 'g-h2', 'Gives'), ...o.gives.map(q => good(...q))] : [])]
     return [...blurb(it?.d ?? e?.d), ...rows(it?.rows), it?.grows ? row('Grows into:', pic(find(it.grows, 'entity'), 20), name(it.grows, 'e')) : '', ...more(it), it?.spoil ? row('Spoils into:', pic(find(it.spoil), 20), name(it.spoil)) : '', ...rows(e?.rows), ...more(e), ...takes(e?.takes), ...(it?.r ? recipe(it.r) : []), it?.more ? h('b', 'g-h2', 'Other recipes') : '', it?.more ? h('div', 'g-line g-tight', ...it.more.map(q => pic(find(q, 'recipe'), 28))) : '']
   }
-  function paint() {
-    if (!target || off) { tip.hidden = true; return } if (!facts) { tip.replaceChildren(h('div', 'g-body', wait())); tip.hidden = false; return }
-    const {n, kind, at} = target, d = at && full ? wins(['entity', ...at]) : null, t = kind === 'technology' ? 't' : null, own = [...rows(target.more), ...told(n, kind)].filter(Boolean)
-    const live = at && M.can('entity') ? d?.gone ? null : d ? inside(d, true) : h('div', 'g-shallow', wait('Asking the game')) : null
-    tip.replaceChildren(h('div', 'g-head', h('b', '', target.called ?? (t ? name(n, 't') : kind === 'fluid' ? name(n, 'f') : kind === 'recipe' ? name(n, 'r', 'i', 'f') : kind === 'planet' ? name(n, 'p') : kind === 'virtual' ? name(n, 'v') : kind === 'entity' ? name(n, 'e', 'i') : name(n)))), h('div', 'g-body', own.length ? h('div', 'g-shallow g-pad', ...own) : '', live ?? '')); tip.hidden = false
-  }
-  function show(t, x) {      // it opens at once with what is known; the game is only asked when the mouse rests on a building
-    clearTimeout(timer); full = false; target = t; if (!t) { tip.hidden = true; return } learn(); tip.classList.toggle('left', x > innerWidth - 380); if (t.at) timer = setTimeout(() => { full = true; paint() }, 350); paint()
-  }
-  let over = null
-  D.addEventListener('pointerover', e => { if (e.pointerType === 'touch' || e.target === cv) return; let q = e.target; while (q && q !== D.body && !tips.has(q)) q = q.parentElement; const t = q && tips.get(q); if (!t) { if (over) { over = null; show(null) } return } if (over?.[0] === t[0] && over[1] === t[1] && target) return; over = t; show({n: t[0], kind: t[1]}, e.clientX) })
-  // no mouse on a phone: tap an icon in a window for its panel, tap anywhere to close it
-  D.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') return; let q = e.target; while (q && q !== D.body && !tips.has(q)) q = q.parentElement; const t = q && !q.closest?.('button') && tips.get(q); if (t) show({n: t[0], kind: t[1]}, innerWidth); else if (!tip.hidden) show(null) })
+  // a click on any icon in a window opens it
+  D.addEventListener('click', e => { let q = e.target; if (off || q === cv || q.closest?.('button')) return; while (q && q !== D.body && !tips.has(q)) q = q.parentElement; const t = q && tips.get(q); if (t) about(t[0], t[1]) })
   const corners = e => { if (e.move) e = {...e, q: Math.round(e.o * 4) & 3}; const b = S.sel[e.n] ?? [-.5, -.5, .5, .5], q = S.ents[e.n]?.t === 'electric-pole' ? 0 : e.q, [l, t, r, m] = [b, [-b[3], b[0], -b[1], b[2]], [-b[2], -b[3], -b[0], -b[1]], [b[1], -b[2], b[3], -b[0]]][q]; return [e.x + l, e.y + t, e.x + r, e.y + m] }
 
   const frame = (a, b, c, d) => [a, b, c, b, c, b, c, d, c, d, a, d, a, d, a, b]
 
   // ---- one building: what it does, what is inside, the signals on its wires ----
   let picked = null, hits = []; const lamp = {working: 'working', normal: 'working', fully_charged: 'working', charging: 'working', discharging: 'working', no_power: 'notworking', no_fuel: 'notworking', no_ammo: 'notworking', disabled: 'notworking', broken: 'notworking', frozen: 'notworking', no_recipe: 'notworking', networks_disconnected: 'notworking'}
-  function entity(e) {
-    const b = S.sel[e.n] ?? [-.5, -.5, .5, .5], q = S.ents[e.n].t === 'electric-pole' ? 0 : e.q, [l, t, r, m] = [b, [-b[3], b[0], -b[1], b[2]], [-b[2], -b[3], -b[0], -b[1]], [b[1], -b[2], b[3], -b[0]]][q]
-    picked = {...e, s: M.surf(), box: [e.x + l, e.y + t, e.x + r, e.y + m]}; if (!M.can('entity')) return; ver++; close('entity', true)
-    const w = win('entity', name(e.n, 'e', 'i'), 440, 420, drawEntity, () => [['entity', picked.s, picked.x, picked.y]], true); w.gone = () => { ver++ }
+  function about(n, kind, e, called) {      // e: where it stands on the map, for things that can be asked about
+    learn(); close('entity', true); picked = {n, kind, ...e, s: M.surf(), box: e && corners(e)}; picked.live = !!e && !e.move && !/^(tree|simple-entity|cliff)$/.test(S.ents[n]?.t) && M.can('entity'); ver++
+    const w = win('entity', called ?? (kind === 'technology' ? name(n, 't') : kind === 'fluid' ? name(n, 'f') : kind === 'recipe' ? name(n, 'r', 'i', 'f') : kind === 'planet' ? name(n, 'p') : kind === 'virtual' ? name(n, 'v') : kind === 'entity' ? name(n, 'e', 'i') : name(n)), 440, 420, drawEntity, () => picked.live ? [['entity', picked.s, picked.x, picked.y]] : [], true); w.gone = () => { ver++ }
   }
+  const entity = e => about(e.n, 'entity', e, e.player?.name)
   const row = (a, ...b) => h('div', 'g-line g-kv', h('span', 'dim', a), h('span', 'g-flex', ...b)), pct = v => (v > 0 ? '+' : '') + Math.round(v * 100) + '%', q3 = v => v >= 1e5 ? si(v) : v.toLocaleString('en')
   const BAGS = {chest: 'Contents', fuel: 'Fuel', burnt_result: 'Burnt', modules: 'Modules', source: 'Ingredients', input: 'Ingredients', result: 'Products', output: 'Products', ammo: 'Ammunition', trash: 'Trash', robot: 'Robots', material: 'Repair packs', main: 'Contents', dump: 'Leftovers', wagon: 'Cargo', unit: 'Cargo', rocket: 'Cargo'}, bag = k => { k = k.replace(/-/g, '_'); const f = Object.keys(BAGS).find(q => k === q || k.endsWith('_' + q)); return f ? BAGS[f] : cap(k.replace(/_/g, '-')) }
   function drawEntity(w) {
-    const d = wins(['entity', picked.s, picked.x, picked.y]); w.body.replaceChildren(!d ? h('div', 'g-shallow g-pad', wait()) : d.gone ? h('div', 'g-shallow g-pad', 'Nothing stands here any more.') : inside(d))
+    const d = picked.live ? wins(['entity', picked.s, picked.x, picked.y]) : null, own = facts ? told(picked.n, picked.kind).filter(Boolean) : [wait()]
+    w.body.replaceChildren(h('div', 'g-about g-scroll', !picked.live ? '' : !d ? h('div', 'g-shallow g-pad', wait('Asking the game')) : d.gone ? h('div', 'g-shallow g-pad', 'Nothing stands here any more.') : inside(d), own.length ? h('div', 'g-shallow g-pad', ...own) : ''))
   }
-  function inside(d, small) {
-    const st = d.st?.replace(/_/g, '-'), box = h('div', 'g-shallow g-pad g-scroll g-info2'), add = (...e) => box.append(...e.filter(Boolean))
+  function inside(d) {
+    const st = d.st?.replace(/_/g, '-'), box = h('div', 'g-shallow g-pad g-info2'), add = (...e) => box.append(...e.filter(Boolean))
     add(h('div', 'g-line', pic(find(d.n, 'entity') ?? find(d.n), 48), h('span', 'grow', d.ghost ? 'Not built yet' : h('span', 'g-flex', d.st ? light(lamp[d.st] ?? (/^(no|missing|not|low|recipe|item)/.test(d.st) ? 'notworking' : /^(waiting|full|launching|preparing|out)/.test(d.st) ? 'yellow' : 'yellow')) : '', d.st ? plain(T('entity-status', st)) : ''), h('div', 'dim', [d.q && name(d.q, 'q'), d.by && 'Built by ' + d.by].filter(Boolean).join(' · ')))))
     if (d.recipe) add(h('div', 'g-line', slot(d.recipe, undefined, 'recipe'), h('span', 'grow', name(d.recipe, 'r', 'i', 'f'), thin(d.done, 'rgb(43,227,39)'))), row('Made so far', q3(d.made ?? 0)), row('Crafting speed', String(d.speed)))
     if (d.mines) add(row('Mining', pic(find(d.mines, 'entity') ?? find(d.mines), 20), name(d.mines, 'e'), d.left ? ` · ${q3(d.left)} left` : '')); if (d.amount) add(row('Amount', q3(d.amount)))
@@ -308,7 +328,7 @@ export async function start(M) {
     for (const [n, v, m, t] of arr(d.fluids)) add(h('div', 'g-line', slot(n, undefined, 'fluid'), h('span', 'grow', `${name(n, 'f')} · ${q3(v)}${m ? ' / ' + q3(m) : ''}${t && t !== 15 && t !== 25 ? ` · ${t} °C` : ''}`, thin(m ? v / m : 1, `rgb(${(S.fluids[n]?.[0] ?? [.4, .6, 1]).map(c => 60 + c * 195)})`))))
     for (const [n, l] of arr(d.inv)) if (arr(l).length) add(h('b', 'g-h2', bag(n)), h('div', 'g-line g-tight', ...arr(l).map(q => slot(q[0], q[1]))))
     for (const g of arr(d.signals)) { const l = arr(g.l); add(h('b', 'g-h2 ' + (g.c === 1 ? 'red' : 'green'), `${g.c === 1 ? 'Red' : 'Green'} wire${g.out ? ' · output' : d.t.endsWith('combinator') && d.t !== 'constant-combinator' ? ' · input' : ''} · network ${g.id}${g.n > l.length ? ` · ${g.n} signals` : ''}`), l.length ? h('div', 'g-line g-tight', ...l.map(q => slot(q[0], q[1], q[3] === 'virtual' ? 'virtual' : q[3] === 'fluid' ? 'fluid' : undefined))) : h('div', 'dim', 'No signals')) }
-    if (small) return box; if (d.net && M.can('networks')) add(btn('g-btn', () => network(d.net), T('gui-logistic', 'network'))); if (d.t === 'electric-pole' && M.can('power')) add(btn('g-btn', () => power(picked.x, picked.y), T('gui-electric-network', 'title')))
+    if (d.net && M.can('networks')) add(btn('g-btn', () => network(d.net), T('gui-logistic', 'network'))); if (d.t === 'electric-pole' && M.can('power')) add(btn('g-btn', () => power(picked.x, picked.y), T('gui-electric-network', 'title')))
     return box
   }
 
@@ -410,20 +430,26 @@ export async function start(M) {
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !off && M.can('search')) { e.preventDefault(); open.has('find') ? open.get('find').box.focus() : search() } })
   const bell = h('div', 'extra'), job = btn('extra', () => toggle('tech', research)); bell.id = 'bell'; job.id = 'job'; job.style.display = 'none'; D.querySelector('#bar').prepend(side); D.querySelector('#tools').prepend(layers); D.querySelector('#corner').append(job, bell, menu); may()
   function numbers(g) {
-    const n = g?.research; job.style.display = n ? '' : 'none'; if (!n) return; const t = Object.keys(G.techs).includes(n) ? n : null
+    evo = arr(g?.surfaces); const n = g?.research; job.style.display = n ? '' : 'none'; if (!n) return; const t = Object.keys(G.techs).includes(n) ? n : null
     job.replaceChildren(pic(G.techs[t]?.i, 24), h('b', '', name(n, 't')), h('span', '', Math.floor(g.progress * 100) + '%')); job.style.setProperty('--p', g.progress)
   }
 
   return {
-    wants() { if (off) return []; const s = M.surf(), l = [...open.values()].flatMap(w => w.wants()); if (M.on('alerts')) l.push(['alerts']); if (on.pollution) l.push(['pollution', s]); if (on.turret || on.logistic) l.push(['marks', s]); if (on.electric) l.push(['grid', s]); if (on.drawn && cam.z >= 6) l.unshift(['drawn', s]); if (target?.at && full && M.can('entity')) l.unshift(['entity', ...target.at]); return l.slice(0, 12) },
-    waits, got(k, d) { data.set(JSON.stringify(k), d); waits(); if (data.size > 40) data.delete(data.keys().next().value); if (k[0] === 'entity' && target?.at && full) paint(); if (k[0] === 'pollution' || k[0] === 'marks' || k[0] === 'grid') ver++; else if (k[0] === 'alerts') alarms(); else redraw(k[0]) },
-    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power, entity, box: e => frame(...corners(e)), hover(e, x) { over = null; show(e && {n: e.n, kind: 'entity', called: e.player?.name, more: e.player?.afk ? [['Away', 'Yes']] : e.train ? [['Click', 'route and cargo']] : null, at: e.move || /^(tree|simple-entity|cliff)$/.test(S.ents[e.n]?.t) ? null : [M.surf(), e.x, e.y]}, x) }, may, miss() { if (open.has('entity')) close('entity') },
+    sky: n => G.space?.sky?.[n], order: (a, b) => { const o = s => G.space?.at[s.planet]?.[5] ?? 'zz' + s.name; return o(a) < o(b) ? -1 : 1 },
+    top: () => off || !M.can('platforms') || !G.space ? [] : [btn('', () => { D.querySelector('#worlds').classList.remove('open'); toggle('space', space) }, h('span', '', 'Space map'))],
+    mark(b, s) {      // the pictures in the lists of planets and platforms, and the box beside the mouse
+      if (off) return; const one = n => pic(find(n, 'planet'), 20); if (s.planet) { b.prepend(one(s.planet)); pointed(b, () => planetBox(s.planet)) }
+      if (s.platform) { b.firstChild.replaceChildren(rich(s.platform)); b.append(h('span', 'way', ...(s.to ? [one(s.from), '–', one(s.to)] : s.at ? [one(s.at)] : []))); if (M.can('platforms')) pointed(b, () => shipBox(fleet().find(p => p.s === s.i)), true) }
+    },
+    wants() { if (off) return []; const s = M.surf(), l = [...open.values()].flatMap(w => w.wants()); if (peek && !open.has('space')) l.unshift(['platforms']); if (M.on('alerts')) l.push(['alerts']); if (on.pollution) l.push(['pollution', s]); if (on.turret || on.logistic) l.push(['marks', s]); if (on.electric) l.push(['grid', s]); if (on.drawn && cam.z >= 6) l.unshift(['drawn', s]); return l.slice(0, 12) },
+    waits, got(k, d) { data.set(JSON.stringify(k), d); waits(); if (data.size > 40) data.delete(data.keys().next().value); if (k[0] === 'pollution' || k[0] === 'marks' || k[0] === 'grid') ver++; else if (k[0] === 'alerts') alarms(); else redraw(k[0]); if (k[0] === 'platforms' && tell && !open.has('space')) retell() },
+    shapes: s => off ? {v: 'off', rects: [], lines: []} : shapes(s), numbers, train, power, entity, may, miss() { if (open.has('entity')) close('entity') },
     after() {      // runs right after the map is drawn, so its picture can be used in the windows
       while (after.length) after.shift()(); pin(); const w = open.get('train'); if (!w?.view) return
       const t = M.live().trains.find(q => q.t === tid); if (!t) return; if (t.s !== M.surf()) M.go(t.s, t.x, t.y); if (!w.free) { const k = .12; cam.x += (t.x - cam.x) * k; cam.y += (t.y - cam.y) * k }
       const q = cv.width / innerWidth, z = Math.min(cv.width, 520 * q), c = w.view; c.getContext('2d').drawImage(cv, (cv.width - z) / 2, (cv.height - z / 2) / 2, z, z / 2, 0, 0, c.width, c.height)
     },
     free() { const w = open.get('train'); if (w) w.free = true },
-    off() { off = true; for (const k of [...open.keys()]) close(k); for (const e of [side, layers, job, bell, menu, tip]) e.remove() }
+    off() { off = true; for (const k of [...open.keys()]) close(k); for (const e of [side, layers, job, bell, menu, beside]) e.remove() }
   }
 }

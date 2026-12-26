@@ -430,6 +430,13 @@ def main():
         tr = list(ex.map(tilejob, d['tile'].items(), chunksize=4))
         for n, r in sorted((x for x in tr if x[1]), key=lambda x: -x[1][3][1]):
             k, w, h, size, b = r; pg, x, y = at.add(Image.frombytes('RGBA', size, b), True); tiles[n] = [pg, x, y, k, w, h]
+        setup(o.game, o.mods); hulls = {}      # what hangs below the lower edge of a space platform
+        for n, p in d['tile'].items():
+            q = (((p.get('variants') or {}).get('transition') or {}).get('background_layout') or {}).get('side') if isinstance((p.get('variants') or {}).get('transition'), dict) else None
+            im = load(q['spritesheet']) if q else None
+            if im is None or num(q.get('scale'), 1) != .5: continue
+            k = min(16, int(num(q.get('count'), 1))); im = im.crop((0, 0, k * 64, int(num(q.get('tile_height'), 1)) * 64)).convert('RGBA'); hh = -(-(im.getbbox() or (0, 0, 0, 0))[3] // 32) * 32
+            if hh: hulls[n] = [*at.add(im.crop((0, 0, k * 64, hh))), k, hh]
         at.flush(); pages, at = at.n + 1, Atlas(o.out, 'e')
         for t, n, out, err in ex.map(job, sorted(jobs, key=lambda j: (j[0], j[1])), chunksize=2):
             if err: bad.append((n, err))
@@ -451,7 +458,7 @@ def main():
         setup(o.game, o.mods); extra = drawn(d, at); at.flush()
     its = items(d, o.out)
     for f in SAVES: f.result()
-    alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p)} for n, p in d['tile'].items()}
+    alltiles = {n: {'c': color(p.get('map_color')) or [0, 0, 0], 'l': num(p.get('layer')), 's': None if n == 'empty-space' else tiles.get(n), 'h': int('minable' in p), **({'u': hulls[n]} if n in hulls else {})} for n, p in d['tile'].items()}
     fl = {n: [[round(v / 255, 3) for v in color(p.get(k)) or [128, 128, 128]] for k in ('base_color', 'flow_color')] for n, p in d['fluid'].items()}
     sel = lambda p: [round(num(q), 2) for c in (p.get('selection_box') or p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)]
     json.dump({'drawn': extra, 'items': its, 'fluids': fl, 'sel': {n: sel(p) for t, n, p in jobs if t not in ('cliff', 'optimized-decorative') and n in ents}, 'page': PAGE, 'tilePages': pages, 'pages': at.n + 1, 'tiles': alltiles, 'ents': ents, 'colors': cols, 'types': {n: t for t, n, _ in jobs}, 'boxes': {n: [round(num(q), 2) for c in (p.get('collision_box') or [[0, 0], [0, 0]])[:2] for q in xy(c)] for _, n, p in jobs}}, open(o.out + '/sprites.json', 'w'), separators=(',', ':'))

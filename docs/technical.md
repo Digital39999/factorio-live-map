@@ -18,8 +18,9 @@
 | Enemies, robots, signals | up to 3 times a second, only for the area a browser shows, only where the force has vision |
 | Alt mode | every 8 seconds or so, only the part somebody looks at with alt mode on |
 | What mods draw | every 0.8 seconds, only while somebody is zoomed in. Read from the game's own list of script drawings, so it works for any mod. Pictures over 640 pixels, such as whole planets, are left out |
-| Panel on the right | fixed facts come from `about.json`, made by setup; the game is only asked once the mouse rests on a building |
-| Space map | nothing extra: it uses the list of platforms, only while the window is open |
+| Panel of a clicked thing | fixed facts come from `about.json`, made by setup; the game is only asked while the panel of a building is open |
+| Space map, and the box of a platform in the list | nothing extra: it uses the list of platforms, only while the window is open or the mouse is on a platform |
+| Planet and stars behind a platform | nothing: drawn in the browser from the game's planet pictures. The game's script is only asked where the platform is |
 | Asteroids and fish | together with enemies, only where somebody is zoomed in. Stompers and strafers are drawn without their legs, which are separate moving parts |
 | Changed chunks | once a second, in pieces of 8 × 8 tiles while people play |
 | Tags and station names | every 2 seconds |

@@ -12,18 +12,18 @@ Zoom from the whole planet down to a single inserter. Players walk, trains drive
 
 ## What you see
 
-| | |
+| Feature | What it shows |
 |---|---|
 | **Real graphics, always sharp** | Sprites from your own game and mods at every zoom. The whole discovered planet loads by itself and stays loaded. |
 | **Players** | In their own colour, with their name. Click one to follow. |
-| **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and your space platforms. |
+| **Every world** | Nauvis, Vulcanus, Fulgora, Gleba, Aquilo and planets from mods. Planets and platforms have their own lists at the top left, like in the game. |
+| **Space platforms** | The ship above the planet it is parked at, or among the stars while it flies, with the asteroids around it. |
 | **Things that move** | Trains, vehicles, robots and enemies, plus rail signals in their current state. |
 | **Alt mode** | Recipes, modules, chest and wagon contents, fluids in pipes, flow arrows, filters, ammo and science packs, placed where the game puts them. Press Alt while zoomed in. |
 | **Small things** | Fluid behind pipe and tank windows, combinator screens, display panel text, turrets that aim and the agricultural tower's crane. |
 | **Circuits** | Red and green wires, and the signals on them when you click a building. |
-| **Point at anything** | The panel from the game, on the right: health, damage, resistances, ammunition, power use, recipe and where it is made. For buildings, trees, ores, vehicles, enemies, robots, asteroids, items, fluids, technologies and planets. Rest on a building for its status and contents. On a phone, tap an icon in a window. |
-| **Space map** | Planets on their orbits, the routes between them and every platform, live. Click one to go there. |
-| **Click any building** | What it does, what is inside, its energy, fluids and signals. |
+| **Click anything** | One panel with everything about it: status, contents, recipe and signals, then health, damage, resistances, ammunition, power use, recipe and where it is made. For buildings, trees, ores, vehicles, enemies, robots, asteroids, items, fluids, technologies and planets. Works on icons inside the windows too. |
+| **Space map** | Planets at their real distances, the routes between them and every platform, live. Point at a planet, a route or a ship to read about it, click a planet or a ship to go there. |
 | **Electric networks** | Power wires at every zoom, and the area the poles supply, each with its own switch. |
 | **Mods** | Buildings, items and technologies from your mods, and what mods draw while the game runs, like the lights of disco labs. |
 | **The game's own windows** | Production, kills, electric network, technologies, trains, space platforms and what every robot network holds, with the game's skin, fonts and icons. Look, don't touch: nothing can be changed from the map. |
@@ -55,6 +55,20 @@ Everything can be switched on and off for yourself with the **layers button** in
 Press **Stats** when you want the numbers:
 
 ![The base with the numbers shown](docs/stats.jpg)
+
+## Other planets and space
+
+| Vulcanus | Fulgora |
+|---|---|
+| ![A foundry on Vulcanus](docs/vulcanus.jpg) | ![Electromagnetic plants on Fulgora](docs/fulgora.jpg) |
+
+| Gleba | Aquilo |
+|---|---|
+| ![Biochambers on Gleba](docs/gleba.jpg) | ![Cryogenic plants on Aquilo](docs/aquilo.jpg) |
+
+| Space platform | Space map |
+|---|---|
+| ![A platform above Nauvis, with asteroids](docs/platform.jpg) | ![The space map with a planet's details](docs/space.jpg) |
 
 ## Install
 

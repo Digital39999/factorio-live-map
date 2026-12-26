@@ -12,7 +12,7 @@ PIECES = {'frame': (0, 0), 'deep': (17, 0, 42, 8), 'shallow': (17, 0, 76, 8), 'd
           **{f'tech{n}{k}': (x, y) for n, y in (('can', 136), ('next', 153), ('no', 170), ('done', 187)) for k, x in (('', 296), ('on', 312), ('foot', 347), ('level', 381), ('range', 397))}}
 SLOTS = {'slot': (0, 424), 'slothover': (80, 424), 'slotbtn': (0, 736), 'slotbtnhover': (80, 736), 'slotbtnclick': (160, 736)}
 TILES = {'tileslot': (40, 40), 'tilerow': (278, 56), 'tiletech': (72, 100), 'tileplan': (400, 36)}
-SPRITES = ['starmap_platform_moving', 'starmap_platform_stopped', 'close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
+SPRITES = ['starmap_platform_moving', 'starmap_platform_stopped', 'starmap_platform_stacked', 'close', 'clock', 'status_working', 'status_not_working', 'status_yellow', 'status_inactive', 'status_blue', 'side_menu_production_icon', 'side_menu_train_icon', 'side_menu_space_platforms_icon',
            'side_menu_technology_icon', 'warning_icon', 'no_path_icon', 'destination_full_icon', 'play', 'recipe_arrow', 'questionmark', 'space_age_icon', 'search', 'list_view', 'side_menu_logistic_networks_icon', 'side_menu_alerts_config_icon', 'check_mark',
            'danger_icon', 'destroyed_icon', 'ammo_icon', 'fuel_icon', 'not_enough_repair_packs_icon', 'not_enough_construction_robots_icon', 'no_building_material_icon', 'no_storage_space_icon', 'no_platform_storage_space_icon', 'no_roboport_storage_space_icon', 'fluid_mixing_icon']
 WORDS = ['gui-electric-network', 'gui-train-state', 'gui-trains', 'gui-train', 'gui-train-wait-condition-description', 'gui-technology', 'gui-technology-queue', 'gui-technologies-list', 'gui-technology-preview',
@@ -191,13 +191,16 @@ def about(d, dump):
         if p.get('fuel_value'): o['rows'].append(['Fuel value', unit(watts(p['fuel_value']), 'J')])
         if best('f', n): o['r'] = best('f', n)
         if desc['f'].get(n): o['d'] = desc['f'][n]
-    PROPS = {'day-night-cycle': ('Day length', lambda v: ages(v)), 'solar-power': ('Solar power', lambda v: f'{v:.4g}%'), 'pressure': ('Pressure', lambda v: f'{v:.4g} hPa'), 'gravity': ('Gravity', lambda v: f'{v:.4g} m/s²'), 'magnetic-field': ('Magnetic field', lambda v: f'{v:.4g} T'), 'robot-energy-usage': ('Robot energy usage', lambda v: f'{v * 100:.4g}%')}
+    PROPS = {'day-night-cycle': ('Day night cycle', lambda v: ages(v)), 'gravity': ('Gravity', lambda v: f'{v:.4g} m/s²'), 'magnetic-field': ('Magnetic field', lambda v: f'{v:.4g} %'), 'pressure': ('Pressure', lambda v: f'{v:.4g} hPa'), 'robot-energy-usage': ('Robot energy usage', lambda v: f'×{v:.4g}'), 'solar-power': ('Solar power in atmosphere', lambda v: f'{v:.4g} %')}
     out['p'], base, dp = {}, {n: num(p.get('default_value')) for n, p in d.get('surface-property', {}).items()}, told('space-location')
     for t in ('planet', 'space-location'):
         for n, p in d.get(t, {}).items():
             o = out['p'][n] = {'rows': []}; s = p.get('surface_properties') or {}
-            if t == 'planet': o['rows'] = [[a, f(num(s.get(k), base.get(k, 0)))] for k, (a, f) in PROPS.items() if k in s or k in base and k != 'robot-energy-usage']
-            if num(p.get('solar_power_in_space')): o['rows'].append(['Solar power in space', f"{p['solar_power_in_space']:.4g}%"])
+            if t == 'planet': o['rows'] = [[a, f(num(s.get(k), base.get(k, 0)))] for k, (a, f) in PROPS.items() if k in s or k in base]
+            sets = (p.get('map_gen_settings') or {}).get('autoplace_settings') or {}; has = lambda t: ((sets.get(t) or {}).get('settings') or {})
+            kind = {m: t for t, ps in d.items() for m, q in ps.items() if isinstance(q, dict) and ('collision_box' in q or 'selection_box' in q)}
+            o['has'] = [m for m in has('entity') if kind.get(m) not in (None, 'unit-spawner', 'turret', 'unit')] + sorted({'f:' + d['tile'][m]['fluid'] for m in has('tile') if d['tile'].get(m, {}).get('fluid')})
+            if num(p.get('solar_power_in_space')): o['rows'].append(['Solar power in space', f"{p['solar_power_in_space']:.4g} %"])
             if dp.get(n): o['d'] = dp[n]
     for n, t in desc['r'].items():
         if n in out['r']: out['r'][n]['d'] = t
@@ -265,11 +268,20 @@ def main():
                 done.add(k)
                 try: icons[k] = [*at.add(shot(p, 64)), 64]
                 except Exception as e: print('no icon for', n, e)
-    space = {'at': {}, 'ways': [[p['from'], p['to'], num(p.get('length'))] for p in d.get('space-connection', {}).values()]}
+    space = {'at': {}, 'sky': {}, 'ways': [[p['from'], p['to'], num(p.get('length'))] for p in d.get('space-connection', {}).values()]}
     for t in ('planet', 'space-location'):
         for n, p in d.get(t, {}).items():
             if p.get('hidden') or not (p.get('starmap_icon') or p.get('starmap_icons') or p.get('icon')): continue
-            space['at'][n] = [num(p.get('distance')), num(p.get('orientation')), num(p.get('magnitude'), 1), 0 if p.get('draw_orbit') is False else 1]
+            space['at'][n] = [num(p.get('distance')), num(p.get('orientation')), num(p.get('magnitude'), 1), 0 if p.get('draw_orbit') is False else 1, num(p.get('label_orientation'), .25), p.get('order', '')]
+            if t == 'planet':      # how it looks from a platform: the ground, the clouds and what glows, each a picture of the whole planet
+                mods = {str(p.get(k) or '').split('/')[0] for k in ('starmap_icon', 'icon')} | {'__space-age__'}; sky, file = {}, 'planet' + re.sub('[^a-z0-9]', '', n)
+                for tag, end, wide in (('', '', 2048), ('c', '-cloud', 2048), ('l', '-emission', 1024)):
+                    im = next((q for q in (load(f'{m}/graphics/space/{n}{end}.png') for m in sorted(mods) if m) if q is not None), None)
+                    if im is not None and tag == 'c':      # only the thickest third of the cloud picture is cloud, the rest is clear sky
+                        im = im.convert('RGBA'); q = im.getchannel('A'); v = sorted(q.resize((256, 128)).tobytes()); lo, hi = v[int(len(v) * .66)], max(v[int(len(v) * .97)], v[int(len(v) * .66)] + 1)
+                        im.putalpha(q.point(lambda a: max(0, min(255, round((a - lo) * 255 / (hi - lo))))))
+                    if im is not None: im.convert('RGBA' if tag == 'c' else 'RGB').resize((wide, wide // 2), Image.LANCZOS).save(f'{o.out}/{file}{tag}.webp', quality=86, method=4); sky[tag or 'g'] = 1
+                if 'g' in sky: space['sky'][n] = {**sky, 'f': file}
             icons['s:' + n] = [*at.add(shot({'icon': p.get('starmap_icon') or p.get('icon'), 'icons': p.get('starmap_icons'), 'icon_size': num(p.get('starmap_icon_size'), 512 if p.get('starmap_icon') else 64)}, 256)), 256]
     s = us.get('starmap_star')
     if s and space['at']: icons['s:star'] = [*at.add(shot({'icon': s['filename'], 'icon_size': num(s.get('size'), 512)}, 256)), 256]
